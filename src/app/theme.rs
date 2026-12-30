@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 pub use crate::settings::Theme;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 pub const OK: Color32 = Color32::from_rgb(74, 196, 128);
 pub const WARN: Color32 = Color32::from_rgb(245, 166, 35);
@@ -90,8 +90,54 @@ pub fn canvas(theme: Theme) -> CanvasColors {
     }
 }
 
+/// Load a system CJK font once so Chinese text renders in the graph and UI without
+/// bundling multi-megabyte fonts inside the repository or binary.
+fn install_cjk_fonts(ctx: &egui::Context) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let candidates: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+        ]
+    } else if cfg!(windows) {
+        &[
+            r"C:\Windows\Fonts\msyh.ttc",
+            r"C:\Windows\Fonts\simhei.ttf",
+            r"C:\Windows\Fonts\simsun.ttc",
+        ]
+    } else {
+        &[
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        ]
+    };
+    let Some(bytes) = candidates.iter().find_map(|p| std::fs::read(p).ok()) else {
+        return;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts
+        .font_data
+        .insert("cjk_fallback".into(), egui::FontData::from_owned(bytes).into());
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .push("cjk_fallback".into());
+    }
+    ctx.set_fonts(fonts);
+}
+
 /// Apply the mThreads theme to the whole app.
 pub fn apply(ctx: &egui::Context, theme: Theme) {
+    install_cjk_fonts(ctx);
     CURRENT.store(
         match theme {
             Theme::Dark => 0,
@@ -291,9 +337,11 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
 /// A full-width list row: left-aligned text, rounded hover highlight, and a small play
 /// arrow on hover. Used for transform and machine lists instead of centred grey buttons.
 pub fn run_row(ui: &mut egui::Ui, text: egui::RichText, enabled: bool) -> egui::Response {
+    let label = text.text().to_string();
     let h = 24.0;
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &label));
     let resp = resp.on_hover_cursor(if enabled {
         egui::CursorIcon::PointingHand
     } else {

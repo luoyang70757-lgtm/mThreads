@@ -9,6 +9,7 @@ mod theme;
 
 use crate::extract;
 use crate::formats;
+use crate::i18n::{self, Language};
 use crate::io;
 use crate::jobs::{Jobs, Msg};
 use crate::layout;
@@ -260,11 +261,13 @@ impl App {
                     Ok("hacker") => theme::Theme::Hacker,
                     _ => theme::Theme::Light,
                 },
+                language: Language::En,
                 ..Settings::default()
             }
         } else {
             Settings::load()
         };
+        i18n::set(settings.language);
         theme::apply(&cc.egui_ctx, settings.theme);
         let mut app = App {
             egui_ctx: cc.egui_ctx.clone(),
@@ -330,12 +333,21 @@ impl App {
             demo: demo_dir.map(demo::Demo::new),
         };
         app.rebuild();
-        app.push_log(format!(
-            "mThreads ready: {} transforms, {} machines, {} entity types. Drag an entity from the palette to start.",
-            app.reg.len(),
-            app.machines.len(),
-            app.types.len()
-        ));
+        app.push_log(if i18n::is_zh() {
+            format!(
+                "mThreads 已就绪：{} 个转换，{} 条任务链，{} 种实体类型。从左侧实体面板拖出实体即可开始。",
+                app.reg.len(),
+                app.machines.len(),
+                app.types.len()
+            )
+        } else {
+            format!(
+                "mThreads ready: {} transforms, {} machines, {} entity types. Drag an entity from the palette to start.",
+                app.reg.len(),
+                app.machines.len(),
+                app.types.len()
+            )
+        });
         if let Some(p) = std::env::args().nth(1).filter(|a| !a.starts_with("--")) {
             app.open_path(PathBuf::from(p));
         }
@@ -365,7 +377,11 @@ impl App {
 
     fn type_info(&self, id: &str) -> (Color32, String, String) {
         match self.type_map.get(id) {
-            Some(t) => (c32(t.color), t.glyph.clone(), t.name.clone()),
+            Some(t) => (
+                c32(t.color),
+                t.glyph.clone(),
+                i18n::etype_name(&t.id, &t.name).to_string(),
+            ),
             None => (Color32::GRAY, "?".into(), id.to_string()),
         }
     }
@@ -567,10 +583,18 @@ impl App {
     fn add_entity_at(&mut self, etype: &str, p: Pos2) {
         self.snapshot();
         let name = self.type_info(etype).2;
-        let mut value = format!("New {}", name);
+        let mut value = if i18n::is_zh() {
+            format!("新建{}", name)
+        } else {
+            format!("New {}", name)
+        };
         let mut n = 2;
         while self.graph.find(etype, &value).is_some() {
-            value = format!("New {} {}", name, n);
+            value = if i18n::is_zh() {
+                format!("新建{} {}", name, n)
+            } else {
+                format!("New {} {}", name, n)
+            };
             n += 1;
         }
         let (id, _) = self.graph.add_entity(etype, &value, [p.x, p.y]);
@@ -690,7 +714,7 @@ impl App {
 
     /// Drop-down panel: pick a platform, type a username or paste a link, add.
     fn social_panel(&mut self, ui: &mut egui::Ui) -> bool {
-        ui.label(RichText::new("Add a social media profile").strong());
+        ui.label(RichText::new(i18n::t("Add a social media profile")).strong());
         let names: Vec<String> = self
             .sorted_selection()
             .iter()
@@ -699,14 +723,19 @@ impl App {
             .collect();
         if names.is_empty() {
             ui.label(
-                RichText::new("Tip: select a person first to link the profile to them.")
-                    .small()
-                    .weak(),
+                RichText::new(i18n::t(
+                    "Tip: select a person first to link the profile to them.",
+                ))
+                .small()
+                .weak(),
             );
         } else {
-            ui.label(
-                RichText::new(format!("Linked to: {}", truncate(&names.join(", "), 60))).small(),
-            );
+            let linked = if i18n::is_zh() {
+                format!("关联到：{}", truncate(&names.join(", "), 60))
+            } else {
+                format!("Linked to: {}", truncate(&names.join(", "), 60))
+            };
+            ui.label(RichText::new(linked).small());
         }
         ui.add_space(4.0);
         egui::Grid::new("social_platforms")
@@ -739,10 +768,11 @@ impl App {
         let plat = &social::PLATFORMS[self.social_platform.min(social::PLATFORMS.len() - 1)];
         let resp = ui.add(
             egui::TextEdit::singleline(&mut self.social_input)
-                .hint_text(format!(
-                    "{}: {} — or paste a profile link",
-                    plat.name, plat.hint
-                ))
+                .hint_text(if i18n::is_zh() {
+                    format!("{}: {} — 或粘贴主页链接", plat.name, plat.hint)
+                } else {
+                    format!("{}: {} — or paste a profile link", plat.name, plat.hint)
+                })
                 .desired_width(380.0),
         );
         let preview = social::parse(&self.social_input, plat);
@@ -757,7 +787,7 @@ impl App {
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.horizontal(|ui| {
             let go = ui
-                .add_enabled(preview.is_some(), egui::Button::new("Add profile"))
+                .add_enabled(preview.is_some(), egui::Button::new(i18n::t("Add profile")))
                 .clicked();
             if (go || enter) && preview.is_some() {
                 if let Some(p) = social::parse(&self.social_input, plat) {
@@ -767,8 +797,8 @@ impl App {
             }
             if let Some(p) = preview.as_ref().filter(|p| !p.url.is_empty()) {
                 if ui
-                    .button("Open link")
-                    .on_hover_text("Check the profile in your browser")
+                    .button(i18n::t("Open link"))
+                    .on_hover_text(i18n::t("Check the profile in your browser"))
                     .clicked()
                 {
                     let _ = open::that(&p.url);
@@ -1632,11 +1662,24 @@ impl App {
 
     fn apply_settings(&mut self) {
         if let Err(e) = self.settings.save() {
-            self.push_log(format!("Could not save settings: {}", e));
+            let msg = if i18n::is_zh() {
+                format!("无法保存设置：{}", e)
+            } else {
+                format!("Could not save settings: {}", e)
+            };
+            self.push_log(msg);
         }
+        i18n::set(self.settings.language);
         theme::apply(&self.egui_ctx, self.settings.theme);
         self.rebuild();
-        self.push_log("Settings saved.".into());
+        self.push_log(
+            if i18n::is_zh() {
+                "设置已保存。"
+            } else {
+                "Settings saved."
+            }
+            .into(),
+        );
     }
 
     fn load_machine_bufs(&mut self) {
@@ -2477,7 +2520,7 @@ impl App {
             .map(|e| e.etype.clone())
             .collect();
         if types.is_empty() {
-            ui.label("Select entities first");
+            ui.label(i18n::t("Select entities first"));
             return;
         }
         let mut cats: BTreeMap<String, Vec<(String, String, String, bool)>> = BTreeMap::new();
@@ -2487,19 +2530,21 @@ impl App {
                     .key
                     .map(|k| self.settings.key(k).trim().is_empty())
                     .unwrap_or(false);
-                cats.entry(t.category.clone()).or_default().push((
-                    t.id.clone(),
-                    t.name.clone(),
-                    t.desc.clone(),
-                    missing,
-                ));
+                cats.entry(i18n::tf_cat(&t.category).to_string())
+                    .or_default()
+                    .push((
+                        t.id.clone(),
+                        i18n::tf_name(&t.id, &t.name).to_string(),
+                        i18n::tf_desc(&t.id, &t.desc).to_string(),
+                        missing,
+                    ));
             }
         }
         let mut run: Option<Vec<String>> = None;
         for (cat, list) in &cats {
             ui.menu_button(format!("{} ({})", cat, list.len()), |ui| {
                 if ui
-                    .button(RichText::new("> Run all in this category").strong())
+                    .button(RichText::new(i18n::t("> Run all in this category")).strong())
                     .clicked()
                 {
                     run = Some(list.iter().filter(|x| !x.3).map(|x| x.0.clone()).collect());
@@ -2508,7 +2553,11 @@ impl App {
                 ui.separator();
                 for (id, name, desc, missing) in list {
                     let label = if *missing {
-                        format!("{}  (needs key)", name)
+                        if i18n::is_zh() {
+                            format!("{}（需要密钥）", name)
+                        } else {
+                            format!("{}  (needs key)", name)
+                        }
                     } else {
                         name.clone()
                     };
@@ -2521,8 +2570,8 @@ impl App {
         }
         ui.separator();
         if ui
-            .button("> Run ALL applicable transforms")
-            .on_hover_text("Runs every keyless transform in every category")
+            .button(i18n::t("> Run ALL applicable transforms"))
+            .on_hover_text(i18n::t("Runs every keyless transform in every category"))
             .clicked()
         {
             run = Some(
@@ -2542,7 +2591,11 @@ impl App {
     fn machine_menu_items(&mut self, ui: &mut egui::Ui) {
         let mut run = None;
         for (i, m) in self.machines.iter().enumerate() {
-            if ui.button(&m.name).on_hover_text(&m.description).clicked() {
+            if ui
+                .button(i18n::machine_name(&m.name))
+                .on_hover_text(i18n::machine_desc(&m.name, &m.description))
+                .clicked()
+            {
                 run = Some(i);
                 ui.close_menu();
             }
@@ -2553,32 +2606,32 @@ impl App {
     }
 
     fn select_menu_items(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Select all  (Ctrl+A)").clicked() {
+        if ui.button(i18n::t("Select all  (Ctrl+A)")).clicked() {
             self.selected = self.graph.entities.keys().copied().collect();
             ui.close_menu();
         }
-        if ui.button("Invert selection").clicked() {
+        if ui.button(i18n::t("Invert selection")).clicked() {
             self.invert_selection();
             ui.close_menu();
         }
         ui.separator();
-        if ui.button("Add parents").clicked() {
+        if ui.button(i18n::t("Add parents")).clicked() {
             self.select_related(true, false);
             ui.close_menu();
         }
-        if ui.button("Add children").clicked() {
+        if ui.button(i18n::t("Add children")).clicked() {
             self.select_related(false, true);
             ui.close_menu();
         }
-        if ui.button("Add neighbours").clicked() {
+        if ui.button(i18n::t("Add neighbours")).clicked() {
             self.select_related(true, true);
             ui.close_menu();
         }
-        if ui.button("Select all of same type").clicked() {
+        if ui.button(i18n::t("Select all of same type")).clicked() {
             self.select_same_type();
             ui.close_menu();
         }
-        if ui.button("Select leaves (no children)").clicked() {
+        if ui.button(i18n::t("Select leaves (no children)")).clicked() {
             let ch: HashSet<Id> = self.graph.links.values().map(|l| l.from).collect();
             self.selected = self
                 .graph
@@ -2589,7 +2642,7 @@ impl App {
                 .collect();
             ui.close_menu();
         }
-        if ui.button("Select bookmarked").clicked() {
+        if ui.button(i18n::t("Select bookmarked")).clicked() {
             self.selected = self
                 .graph
                 .entities
@@ -2600,17 +2653,20 @@ impl App {
             ui.close_menu();
         }
         ui.separator();
-        if ui.button("Shortest path between 2 selected").clicked() {
+        if ui
+            .button(i18n::t("Shortest path between 2 selected"))
+            .clicked()
+        {
             self.shortest_path();
             ui.close_menu();
         }
-        if ui.button("Clear path highlight").clicked() {
+        if ui.button(i18n::t("Clear path highlight")).clicked() {
             self.highlight.clear();
             ui.close_menu();
         }
         ui.separator();
         let mut pick: Option<String> = None;
-        ui.menu_button("By type", |ui| {
+        ui.menu_button(i18n::t("By type"), |ui| {
             let present: BTreeSet<String> = self
                 .graph
                 .entities
@@ -2634,28 +2690,28 @@ impl App {
         for (k, name, tip) in [
             (
                 LayoutKind::Organic,
-                "Organic (force-directed)",
-                "Clusters related entities naturally",
+                i18n::t("Organic (force-directed)"),
+                i18n::t("Clusters related entities naturally"),
             ),
             (
                 LayoutKind::Hierarchical,
-                "Hierarchical (tree)",
-                "Top-down by link direction",
+                i18n::t("Hierarchical (tree)"),
+                i18n::t("Top-down by link direction"),
             ),
             (
                 LayoutKind::Circular,
-                "Circular",
-                "Entities on a circle, grouped by type",
+                i18n::t("Circular"),
+                i18n::t("Entities on a circle, grouped by type"),
             ),
             (
                 LayoutKind::Block,
-                "Block (by type)",
-                "Grids grouped by entity type",
+                i18n::t("Block (by type)"),
+                i18n::t("Grids grouped by entity type"),
             ),
             (
                 LayoutKind::Centrality,
-                "Centrality",
-                "Most-connected entities in the centre",
+                i18n::t("Centrality"),
+                i18n::t("Most-connected entities in the centre"),
             ),
         ] {
             if ui.button(name).on_hover_text(tip).clicked() {
@@ -2664,18 +2720,20 @@ impl App {
             }
         }
         ui.label(
-            RichText::new("Applies to the selection if 3+ selected, else the whole graph")
-                .small()
-                .weak(),
+            RichText::new(i18n::t(
+                "Applies to the selection if 3+ selected, else the whole graph",
+            ))
+            .small()
+            .weak(),
         );
         ui.separator();
         ui.checkbox(
             &mut self.settings.lock_layout,
-            "Lock layout (existing entities stay put)",
+            i18n::t("Lock layout (entities stay put)"),
         );
         ui.checkbox(
             &mut self.settings.auto_layout,
-            "Re-layout when transforms finish",
+            i18n::t("Re-layout when transforms finish"),
         );
         if let Some(k) = pick {
             self.apply_layout(k);
@@ -2685,15 +2743,17 @@ impl App {
     fn context_menu(&mut self, ui: &mut egui::Ui) {
         if self.selected.is_empty() {
             let mut add: Option<String> = None;
-            ui.menu_button("Add entity here", |ui| {
+            ui.menu_button(i18n::t("Add entity here"), |ui| {
                 let mut cats: BTreeMap<&str, Vec<&EntityType>> = BTreeMap::new();
                 for t in &self.types {
-                    cats.entry(&t.category).or_default().push(t);
+                    cats.entry(i18n::etype_cat(&t.category))
+                        .or_default()
+                        .push(t);
                 }
                 for (cat, list) in cats {
                     ui.menu_button(cat, |ui| {
                         for t in list {
-                            if ui.button(&t.name).clicked() {
+                            if ui.button(i18n::etype_name(&t.id, &t.name)).clicked() {
                                 add = Some(t.id.clone());
                                 ui.close_menu();
                             }
@@ -2706,8 +2766,8 @@ impl App {
                 self.add_entity_at(&t, p);
             }
             if ui
-                .button("Add files here…")
-                .on_hover_text("Documents, images or videos")
+                .button(i18n::t("Add files here…"))
+                .on_hover_text(i18n::t("Documents, images or videos"))
                 .clicked()
             {
                 ui.close_menu();
@@ -2716,7 +2776,7 @@ impl App {
                     self.add_files(files, Some(at), vec![]);
                 }
             }
-            if ui.button("Import text / paste entities…").clicked() {
+            if ui.button(i18n::t("Import text / paste entities…")).clicked() {
                 self.text_import = Some(TextImport {
                     text: String::new(),
                     per_line: false,
@@ -2725,46 +2785,55 @@ impl App {
                 });
                 ui.close_menu();
             }
-            ui.menu_button("Select", |ui| self.select_menu_items(ui));
-            ui.menu_button("Layout", |ui| self.layout_menu_items(ui));
-            if ui.button("Fit to screen").clicked() {
+            ui.menu_button(i18n::t("Select"), |ui| self.select_menu_items(ui));
+            ui.menu_button(i18n::t("Layout"), |ui| self.layout_menu_items(ui));
+            if ui.button(i18n::t("Fit to screen")).clicked() {
                 self.fit();
                 ui.close_menu();
             }
             return;
         }
         let n = self.selected.len();
-        ui.label(RichText::new(format!("{} selected", n)).strong());
+        let sel_label = if i18n::is_zh() {
+            format!("已选 {} 项", n)
+        } else {
+            format!("{} selected", n)
+        };
+        ui.label(RichText::new(sel_label).strong());
         ui.separator();
-        ui.menu_button("Run transform", |ui| self.transform_menu_items(ui));
-        ui.menu_button("Run machine", |ui| self.machine_menu_items(ui));
+        ui.menu_button(i18n::t("Run transform"), |ui| self.transform_menu_items(ui));
+        ui.menu_button(i18n::t("Run machine"), |ui| self.machine_menu_items(ui));
         if ui
-            .button("Attach files…")
-            .on_hover_text("Add documents, images or videos linked to the selection")
+            .button(i18n::t("Attach files…"))
+            .on_hover_text(i18n::t(
+                "Add documents, images or videos linked to the selection",
+            ))
             .clicked()
         {
             ui.close_menu();
             self.pick_and_attach();
         }
         if ui
-            .button("Add social media…")
-            .on_hover_text("LinkedIn, Instagram, Facebook, X, TikTok and more")
+            .button(i18n::t("Add social media…"))
+            .on_hover_text(i18n::t(
+                "LinkedIn, Instagram, Facebook, X, TikTok and more",
+            ))
             .clicked()
         {
             ui.close_menu();
             self.open_social_picker(ui.ctx());
         }
         ui.separator();
-        ui.menu_button("Select", |ui| self.select_menu_items(ui));
+        ui.menu_button(i18n::t("Select"), |ui| self.select_menu_items(ui));
         let mut bm: Option<Option<usize>> = None;
-        ui.menu_button("Bookmark", |ui| {
-            if ui.button("None").clicked() {
+        ui.menu_button(i18n::t("Bookmark"), |ui| {
+            if ui.button(i18n::t("None")).clicked() {
                 bm = Some(None);
                 ui.close_menu();
             }
             for (i, (name, c)) in BOOKMARKS.iter().enumerate() {
                 if ui
-                    .button(RichText::new(*name).strong().color(c32(*c)))
+                    .button(RichText::new(i18n::bookmark_name(name)).strong().color(c32(*c)))
                     .clicked()
                 {
                     bm = Some(Some(i));
@@ -2775,40 +2844,40 @@ impl App {
         if let Some(b) = bm {
             self.set_bookmark(b);
         }
-        ui.menu_button("Layout", |ui| self.layout_menu_items(ui));
-        if ui.button("Pin / unpin").clicked() {
+        ui.menu_button(i18n::t("Layout"), |ui| self.layout_menu_items(ui));
+        if ui.button(i18n::t("Pin / unpin")).clicked() {
             self.toggle_pin();
             ui.close_menu();
         }
         if n >= 2 {
-            if ui.button("Link selected (first -> others)").clicked() {
+            if ui.button(i18n::t("Link selected (first -> others)")).clicked() {
                 self.link_selected();
                 ui.close_menu();
             }
-            if ui.button("Merge into first selected").clicked() {
+            if ui.button(i18n::t("Merge into first selected")).clicked() {
                 self.merge_selected();
                 ui.close_menu();
             }
         }
-        if n == 2 && ui.button("Find shortest path").clicked() {
+        if n == 2 && ui.button(i18n::t("Find shortest path")).clicked() {
             self.shortest_path();
             ui.close_menu();
         }
         ui.separator();
-        if ui.button("Open in browser").clicked() {
+        if ui.button(i18n::t("Open in browser")).clicked() {
             self.open_in_browser();
             ui.close_menu();
         }
-        if ui.button("Copy values  (Ctrl+C)").clicked() {
+        if ui.button(i18n::t("Copy values  (Ctrl+C)")).clicked() {
             self.copy_values();
             ui.close_menu();
         }
-        if ui.button("Details").clicked() {
+        if ui.button(i18n::t("Details")).clicked() {
             self.right = RightTab::Details;
             ui.close_menu();
         }
         if ui
-            .button(RichText::new("Delete  (Del)").color(Color32::from_rgb(230, 90, 90)))
+            .button(RichText::new(i18n::t("Delete  (Del)")).color(Color32::from_rgb(230, 90, 90)))
             .clicked()
         {
             self.delete_selected();
@@ -2839,31 +2908,36 @@ impl App {
                     p.circle_filled(pts[2], 3.0, Color32::from_rgb(42, 163, 184));
                     ui.label(RichText::new("mThreads").strong());
                     ui.add_space(6.0);
-                    ui.menu_button("File", |ui| {
-                        if ui.button("New graph  (Ctrl+N)").clicked() {
+                    ui.menu_button(i18n::t("File"), |ui| {
+                        if ui.button(i18n::t("New graph  (Ctrl+N)")).clicked() {
                             self.new_graph();
                             ui.close_menu();
                         }
-                        if ui.button("Open…  (Ctrl+O)").clicked() {
+                        if ui.button(i18n::t("Open…  (Ctrl+O)")).clicked() {
                             ui.close_menu();
                             self.open();
                         }
-                        if ui.button("Save  (Ctrl+S)").clicked() {
+                        if ui.button(i18n::t("Save  (Ctrl+S)")).clicked() {
                             ui.close_menu();
                             self.save();
                         }
-                        if ui.button("Save as…").clicked() {
+                        if ui.button(i18n::t("Save as…")).clicked() {
                             ui.close_menu();
                             self.save_as();
                         }
                         ui.separator();
-                        ui.menu_button("Import", |ui| {
-                            if ui.button("Table: CSV / Excel (.csv .xlsx .xls)…").clicked() {
+                        ui.menu_button(i18n::t("Import"), |ui| {
+                            if ui
+                                .button(i18n::t("Table: CSV / Excel (.csv .xlsx .xls)…"))
+                                .clicked()
+                            {
                                 ui.close_menu();
                                 self.start_csv_import();
                             }
                             if ui
-                                .button("Maltego graph / bundle / GraphML / evidence zip…")
+                                .button(i18n::t(
+                                    "Maltego graph / bundle / GraphML / evidence zip…",
+                                ))
                                 .clicked()
                             {
                                 ui.close_menu();
@@ -2877,7 +2951,10 @@ impl App {
                                     self.open_path(p);
                                 }
                             }
-                            if ui.button("Text / paste (auto-detect entities)…").clicked() {
+                            if ui
+                                .button(i18n::t("Text / paste (auto-detect entities)…"))
+                                .clicked()
+                            {
                                 self.text_import = Some(TextImport {
                                     text: String::new(),
                                     per_line: false,
@@ -2887,35 +2964,38 @@ impl App {
                                 ui.close_menu();
                             }
                         });
-                        ui.menu_button("Export", |ui| {
+                        ui.menu_button(i18n::t("Export"), |ui| {
                             let groups: [(&str, &[(&str, &str)]); 4] = [
                                 (
-                                    "Graph files",
+                                    i18n::t("Graph files"),
                                     &[
-                                        ("mtgx", "Maltego graph (.mtgx)…"),
-                                        ("mtgl", "Maltego graph (.mtgl)…"),
-                                        ("graphml", "GraphML (Gephi, yEd, Cytoscape)…"),
+                                        ("mtgx", i18n::t("Maltego graph (.mtgx)…")),
+                                        ("mtgl", i18n::t("Maltego graph (.mtgl)…")),
+                                        ("graphml", i18n::t("GraphML (Gephi, yEd, Cytoscape)…")),
                                     ],
                                 ),
                                 (
-                                    "Reports",
-                                    &[("pdf", "PDF report…"), ("report", "HTML report…")],
-                                ),
-                                (
-                                    "Images",
+                                    i18n::t("Reports"),
                                     &[
-                                        ("png", "PNG image…"),
-                                        ("jpg", "JPEG image…"),
-                                        ("bmp", "BMP image…"),
-                                        ("svg", "SVG vector image…"),
+                                        ("pdf", i18n::t("PDF report…")),
+                                        ("report", i18n::t("HTML report…")),
                                     ],
                                 ),
                                 (
-                                    "Tables",
+                                    i18n::t("Images"),
                                     &[
-                                        ("xlsx", "Excel workbook (.xlsx)…"),
-                                        ("entities", "Entities (.csv)…"),
-                                        ("links", "Links (.csv)…"),
+                                        ("png", i18n::t("PNG image…")),
+                                        ("jpg", i18n::t("JPEG image…")),
+                                        ("bmp", i18n::t("BMP image…")),
+                                        ("svg", i18n::t("SVG vector image…")),
+                                    ],
+                                ),
+                                (
+                                    i18n::t("Tables"),
+                                    &[
+                                        ("xlsx", i18n::t("Excel workbook (.xlsx)…")),
+                                        ("entities", i18n::t("Entities (.csv)…")),
+                                        ("links", i18n::t("Links (.csv)…")),
                                     ],
                                 ),
                             ];
@@ -2930,18 +3010,18 @@ impl App {
                             }
                         });
                         ui.separator();
-                        if ui.button("Exit").clicked() {
+                        if ui.button(i18n::t("Exit")).clicked() {
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
                     ui.add_space(4.0);
                     for (t, name) in [
-                        (RibbonTab::Investigate, "Investigate"),
-                        (RibbonTab::View, "View"),
-                        (RibbonTab::Layout, "Layout"),
-                        (RibbonTab::Transforms, "Transforms"),
-                        (RibbonTab::ImportExport, "Import | Export"),
-                        (RibbonTab::Settings, "Settings"),
+                        (RibbonTab::Investigate, i18n::t("Investigate")),
+                        (RibbonTab::View, i18n::t("View")),
+                        (RibbonTab::Layout, i18n::t("Layout")),
+                        (RibbonTab::Transforms, i18n::t("Transforms")),
+                        (RibbonTab::ImportExport, i18n::t("Import | Export")),
+                        (RibbonTab::Settings, i18n::t("Settings")),
                     ] {
                         if ribbon::tab(ui, name, self.ribbon_tab == t) {
                             self.ribbon_tab = t;
@@ -2951,7 +3031,7 @@ impl App {
                     ui.separator();
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.search)
-                            .hint_text("Search graph… (Ctrl+F)")
+                            .hint_text(i18n::t("Search graph… (Ctrl+F)"))
                             .desired_width(200.0),
                     );
                     if self.focus_search {
@@ -2963,7 +3043,7 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if !self.jobs.running.is_empty() {
-                            if ui.button("Stop").clicked() {
+                            if ui.button(i18n::t("Stop")).clicked() {
                                 self.jobs.stop_all();
                             }
                             let names: Vec<String> = self
@@ -2972,8 +3052,12 @@ impl App {
                                 .values()
                                 .map(|j| j.label.clone())
                                 .collect();
-                            ui.label(format!("{} running", names.len()))
-                                .on_hover_text(names.join("\n"));
+                            let running_txt = if i18n::is_zh() {
+                                format!("{} 个运行中", names.len())
+                            } else {
+                                format!("{} running", names.len())
+                            };
+                            ui.label(running_txt).on_hover_text(names.join("\n"));
                             ui.spinner();
                         }
                     });
@@ -3003,101 +3087,101 @@ impl App {
         let has_sel = !self.selected.is_empty();
         match self.ribbon_tab {
             RibbonTab::Investigate => {
-                group(ui, "Graph", |ui| {
-                    if big(ui, Ic::New, "New", true, false)
-                        .on_hover_text("New graph (Ctrl+N)")
+                group(ui, i18n::t("Graph"), |ui| {
+                    if big(ui, Ic::New, i18n::t("New"), true, false)
+                        .on_hover_text(i18n::t("New graph (Ctrl+N)"))
                         .clicked()
                     {
                         self.new_graph();
                     }
-                    if big(ui, Ic::Open, "Open", true, false)
-                        .on_hover_text("Open a graph (Ctrl+O)")
+                    if big(ui, Ic::Open, i18n::t("Open"), true, false)
+                        .on_hover_text(i18n::t("Open a graph (Ctrl+O)"))
                         .clicked()
                     {
                         self.open();
                     }
-                    if big(ui, Ic::Save, "Save", true, false)
-                        .on_hover_text("Save (Ctrl+S)")
+                    if big(ui, Ic::Save, i18n::t("Save"), true, false)
+                        .on_hover_text(i18n::t("Save (Ctrl+S)"))
                         .clicked()
                     {
                         self.save();
                     }
                 });
-                group(ui, "Entities", |ui| {
-                    dropdown(ui, "new_entity", Ic::Types, "New entity", true, |ui| {
+                group(ui, i18n::t("Entities"), |ui| {
+                    dropdown(ui, "new_entity", Ic::Types, i18n::t("New entity"), true, |ui| {
                         self.new_entity_panel(ui)
                     });
-                    if big(ui, Ic::Attach, "Add files", true, false)
-                        .on_hover_text(
+                    if big(ui, Ic::Attach, i18n::t("Add files"), true, false)
+                        .on_hover_text(i18n::t(
                             "Add documents, images or videos from your computer.\nSelect a person (or any entity) first to link the files to it.\nYou can also drag files onto an entity.",
-                        )
+                        ))
                         .clicked()
                     {
                         self.pick_and_attach();
                     }
-                    dropdown(ui, "social", Ic::Social, "Social media", true, |ui| {
+                    dropdown(ui, "social", Ic::Social, i18n::t("Social media"), true, |ui| {
                         self.social_panel(ui)
                     });
                     column(ui, |ui| {
-                        if small(ui, Ic::Link, "Link selected", self.selected.len() >= 2).clicked()
+                        if small(ui, Ic::Link, i18n::t("Link selected"), self.selected.len() >= 2).clicked()
                         {
                             self.link_selected();
                         }
-                        if small(ui, Ic::Merge, "Merge selected", self.selected.len() >= 2)
+                        if small(ui, Ic::Merge, i18n::t("Merge selected"), self.selected.len() >= 2)
                             .clicked()
                         {
                             self.merge_selected();
                         }
-                        if small(ui, Ic::Settings, "New entity type…", true).clicked() {
+                        if small(ui, Ic::Settings, i18n::t("New entity type…"), true).clicked() {
                             self.win_types = true;
                         }
                     });
                 });
-                group(ui, "Edit", |ui| {
+                group(ui, i18n::t("Edit"), |ui| {
                     column(ui, |ui| {
-                        if small(ui, Ic::Undo, "Undo", !self.undo.is_empty()).clicked() {
+                        if small(ui, Ic::Undo, i18n::t("Undo"), !self.undo.is_empty()).clicked() {
                             self.undo();
                         }
-                        if small(ui, Ic::Redo, "Redo", !self.redo.is_empty()).clicked() {
+                        if small(ui, Ic::Redo, i18n::t("Redo"), !self.redo.is_empty()).clicked() {
                             self.redo();
                         }
-                        if small(ui, Ic::Copy, "Copy values", has_sel).clicked() {
+                        if small(ui, Ic::Copy, i18n::t("Copy values"), has_sel).clicked() {
                             self.copy_values();
                         }
                     });
                     column(ui, |ui| {
-                        if small(ui, Ic::Delete, "Delete", has_sel || self.sel_link.is_some())
+                        if small(ui, Ic::Delete, i18n::t("Delete"), has_sel || self.sel_link.is_some())
                             .clicked()
                         {
                             self.delete_selected();
                         }
                     });
                 });
-                group(ui, "Selection", |ui| {
+                group(ui, i18n::t("Selection"), |ui| {
                     column(ui, |ui| {
-                        if small(ui, Ic::SelectAll, "Select all", true).clicked() {
+                        if small(ui, Ic::SelectAll, i18n::t("Select all"), true).clicked() {
                             self.selected = self.graph.entities.keys().copied().collect();
                         }
-                        if small(ui, Ic::Invert, "Invert selection", true).clicked() {
+                        if small(ui, Ic::Invert, i18n::t("Invert selection"), true).clicked() {
                             self.invert_selection();
                         }
-                        if small(ui, Ic::SameType, "Same type", has_sel).clicked() {
+                        if small(ui, Ic::SameType, i18n::t("Same type"), has_sel).clicked() {
                             self.select_same_type();
                         }
                     });
                     column(ui, |ui| {
-                        if small(ui, Ic::Parents, "Add parents", has_sel).clicked() {
+                        if small(ui, Ic::Parents, i18n::t("Add parents"), has_sel).clicked() {
                             self.select_related(true, false);
                         }
-                        if small(ui, Ic::Children, "Add children", has_sel).clicked() {
+                        if small(ui, Ic::Children, i18n::t("Add children"), has_sel).clicked() {
                             self.select_related(false, true);
                         }
-                        if small(ui, Ic::Neighbours, "Add neighbours", has_sel).clicked() {
+                        if small(ui, Ic::Neighbours, i18n::t("Add neighbours"), has_sel).clicked() {
                             self.select_related(true, true);
                         }
                     });
                     column(ui, |ui| {
-                        if small(ui, Ic::Leaves, "Select leaves", true).clicked() {
+                        if small(ui, Ic::Leaves, i18n::t("Select leaves"), true).clicked() {
                             let ch: HashSet<Id> =
                                 self.graph.links.values().map(|l| l.from).collect();
                             self.selected = self
@@ -3108,7 +3192,7 @@ impl App {
                                 .copied()
                                 .collect();
                         }
-                        if small(ui, Ic::Bookmark, "Bookmarked", true).clicked() {
+                        if small(ui, Ic::Bookmark, i18n::t("Bookmarked"), true).clicked() {
                             self.selected = self
                                 .graph
                                 .entities
@@ -3122,7 +3206,7 @@ impl App {
                         ui,
                         "by_type",
                         Ic::ByType,
-                        "By type",
+                        i18n::t("By type"),
                         !self.graph.entities.is_empty(),
                         |ui| {
                             let present: BTreeSet<String> = self
@@ -3144,15 +3228,15 @@ impl App {
                         },
                     );
                 });
-                group(ui, "Path", |ui| {
+                group(ui, i18n::t("Path"), |ui| {
                     if big(
                         ui,
                         Ic::Path,
-                        "Shortest path",
+                        i18n::t("Shortest path"),
                         self.selected.len() == 2,
                         false,
                     )
-                    .on_hover_text("Select exactly 2 entities")
+                    .on_hover_text(i18n::t("Select exactly 2 entities"))
                     .clicked()
                     {
                         self.shortest_path();
@@ -3160,7 +3244,7 @@ impl App {
                     if big(
                         ui,
                         Ic::ClearPath,
-                        "Clear path",
+                        i18n::t("Clear path"),
                         !self.highlight.is_empty(),
                         false,
                     )
@@ -3171,11 +3255,11 @@ impl App {
                 });
             }
             RibbonTab::View => {
-                group(ui, "Views", |ui| {
+                group(ui, i18n::t("Views"), |ui| {
                     if big(
                         ui,
                         Ic::Graph,
-                        "Graph",
+                        i18n::t("Graph"),
                         true,
                         self.central == CentralTab::Graph,
                     )
@@ -3186,7 +3270,7 @@ impl App {
                     if big(
                         ui,
                         Ic::List,
-                        "Entity list",
+                        i18n::t("Entity list"),
                         true,
                         self.central == CentralTab::List,
                     )
@@ -3195,35 +3279,35 @@ impl App {
                         self.central = CentralTab::List;
                     }
                 });
-                group(ui, "Zoom", |ui| {
-                    if big(ui, Ic::Fit, "Fit", true, false)
-                        .on_hover_text("Fit the graph to the screen")
+                group(ui, i18n::t("Zoom"), |ui| {
+                    if big(ui, Ic::Fit, i18n::t("Fit"), true, false)
+                        .on_hover_text(i18n::t("Fit the graph to the screen"))
                         .clicked()
                     {
                         self.fit();
                     }
                     if big(ui, Ic::ZoomReset, "100%", true, false)
-                        .on_hover_text("Reset zoom")
+                        .on_hover_text(i18n::t("Reset zoom"))
                         .clicked()
                     {
                         self.zoom = 1.0;
                     }
                 });
-                group(ui, "Show", |ui| {
+                group(ui, i18n::t("Show"), |ui| {
                     column(ui, |ui| {
-                        toggle(ui, &mut self.show_labels, "Entity labels");
-                        toggle(ui, &mut self.show_link_labels, "Link labels");
-                        toggle(ui, &mut self.collections, "Collections");
+                        toggle(ui, &mut self.show_labels, i18n::t("Entity labels"));
+                        toggle(ui, &mut self.show_link_labels, i18n::t("Link labels"));
+                        toggle(ui, &mut self.collections, i18n::t("Collections"));
                     });
                     column(ui, |ui| {
                         ui.add(
                             egui::Slider::new(&mut self.coll_threshold, 2..=100)
-                                .text("collection size"),
+                                .text(i18n::t("collection size")),
                         );
                         if small(
                             ui,
                             Ic::Collections,
-                            "Re-collapse",
+                            i18n::t("Re-collapse"),
                             !self.expanded.is_empty(),
                         )
                         .clicked()
@@ -3235,7 +3319,7 @@ impl App {
                         ui,
                         "types_vis",
                         Ic::Eye,
-                        "Types",
+                        i18n::t("Types"),
                         !self.graph.entities.is_empty(),
                         |ui| {
                             let present: BTreeSet<String> = self
@@ -3255,22 +3339,22 @@ impl App {
                                 }
                             }
                             ui.separator();
-                            if ui.button("Show all").clicked() {
+                            if ui.button(i18n::t("Show all")).clicked() {
                                 self.hidden_types.clear();
                             }
                             false
                         },
                     );
                 });
-                group(ui, "Entity size", |ui| {
+                group(ui, i18n::t("Entity size"), |ui| {
                     column(ui, |ui| {
-                        ui.radio_value(&mut self.size_mode, SizeMode::Normal, "Normal");
-                        ui.radio_value(&mut self.size_mode, SizeMode::Links, "By links");
-                        ui.radio_value(&mut self.size_mode, SizeMode::Weight, "By weight");
+                        ui.radio_value(&mut self.size_mode, SizeMode::Normal, i18n::t("Normal"));
+                        ui.radio_value(&mut self.size_mode, SizeMode::Links, i18n::t("By links"));
+                        ui.radio_value(&mut self.size_mode, SizeMode::Weight, i18n::t("By weight"));
                     });
                     column(ui, |ui| {
-                        ui.radio_value(&mut self.size_mode, SizeMode::Incoming, "Incoming");
-                        ui.radio_value(&mut self.size_mode, SizeMode::Outgoing, "Outgoing");
+                        ui.radio_value(&mut self.size_mode, SizeMode::Incoming, i18n::t("Incoming"));
+                        ui.radio_value(&mut self.size_mode, SizeMode::Outgoing, i18n::t("Outgoing"));
                     });
                 });
                 self.appearance_group(ui);
@@ -3278,39 +3362,39 @@ impl App {
             RibbonTab::Layout => {
                 group(
                     ui,
-                    "Layout (selection if 3+ selected, else whole graph)",
+                    i18n::t("Layout (selection if 3+ selected, else whole graph)"),
                     |ui| {
                         let mut pick = None;
                         for (k, ic, name, tip) in [
                             (
                                 LayoutKind::Organic,
                                 Ic::Organic,
-                                "Organic",
-                                "Clusters related entities naturally",
+                                i18n::t("Organic"),
+                                i18n::t("Clusters related entities naturally"),
                             ),
                             (
                                 LayoutKind::Hierarchical,
                                 Ic::Tree,
-                                "Tree",
-                                "Top-down by link direction",
+                                i18n::t("Tree"),
+                                i18n::t("Top-down by link direction"),
                             ),
                             (
                                 LayoutKind::Circular,
                                 Ic::Circle,
-                                "Circle",
-                                "Entities on a circle, grouped by type",
+                                i18n::t("Circle"),
+                                i18n::t("Entities on a circle, grouped by type"),
                             ),
                             (
                                 LayoutKind::Block,
                                 Ic::Block,
-                                "Block",
-                                "Grids grouped by entity type",
+                                i18n::t("Block"),
+                                i18n::t("Grids grouped by entity type"),
                             ),
                             (
                                 LayoutKind::Centrality,
                                 Ic::Central,
-                                "Central",
-                                "Most-connected entities in the centre",
+                                i18n::t("Central"),
+                                i18n::t("Most-connected entities in the centre"),
                             ),
                         ] {
                             if big(ui, ic, name, true, false).on_hover_text(tip).clicked() {
@@ -3322,18 +3406,18 @@ impl App {
                         }
                     },
                 );
-                group(ui, "Options", |ui| {
+                group(ui, i18n::t("Options"), |ui| {
                     column(ui, |ui| {
                         let a = toggle(
                             ui,
                             &mut self.settings.lock_layout,
-                            "Lock layout (entities stay put)",
+                            i18n::t("Lock layout (entities stay put)"),
                         )
                         .changed();
                         let b = toggle(
                             ui,
                             &mut self.settings.auto_layout,
-                            "Re-layout when transforms finish",
+                            i18n::t("Re-layout when transforms finish"),
                         )
                         .changed();
                         if a || b {
@@ -3341,27 +3425,31 @@ impl App {
                         }
                     });
                 });
-                group(ui, "Zoom", |ui| {
-                    if big(ui, Ic::Fit, "Fit", true, false).clicked() {
+                group(ui, i18n::t("Zoom"), |ui| {
+                    if big(ui, Ic::Fit, i18n::t("Fit"), true, false).clicked() {
                         self.fit();
                     }
                 });
             }
             RibbonTab::Transforms => {
-                group(ui, "Run", |ui| {
-                    dropdown(ui, "run_tf", Ic::Run, "Run transform", has_sel, |ui| {
+                group(ui, i18n::t("Run"), |ui| {
+                    dropdown(ui, "run_tf", Ic::Run, i18n::t("Run transform"), has_sel, |ui| {
                         self.transform_panel(ui)
                     });
                     dropdown(
                         ui,
                         "run_machine",
                         Ic::Machine,
-                        "Run machine",
+                        i18n::t("Run machine"),
                         has_sel,
                         |ui| {
                             let mut run = None;
                             for (i, m) in self.machines.iter().enumerate() {
-                                if ui.button(&m.name).on_hover_text(&m.description).clicked() {
+                                if ui
+                                    .button(i18n::machine_name(&m.name))
+                                    .on_hover_text(i18n::machine_desc(&m.name, &m.description))
+                                    .clicked()
+                                {
                                     run = Some(i);
                                 }
                             }
@@ -3372,32 +3460,32 @@ impl App {
                         },
                     );
                 });
-                group(ui, "Manage", |ui| {
-                    if big(ui, Ic::Manage, "Transforms", true, false)
-                        .on_hover_text("Transform manager")
+                group(ui, i18n::t("Manage"), |ui| {
+                    if big(ui, Ic::Manage, i18n::t("Transforms"), true, false)
+                        .on_hover_text(i18n::t("Transform manager"))
                         .clicked()
                     {
                         self.win_tm = true;
                     }
-                    if big(ui, Ic::Machine, "Machines", true, false)
-                        .on_hover_text("Manage machines")
+                    if big(ui, Ic::Machine, i18n::t("Machines"), true, false)
+                        .on_hover_text(i18n::t("Manage machines"))
                         .clicked()
                     {
                         self.load_machine_bufs();
                         self.win_machines = true;
                     }
-                    if big(ui, Ic::Script, "Local scripts", true, false)
-                        .on_hover_text("Local transforms: run your own programs")
+                    if big(ui, Ic::Script, i18n::t("Local scripts"), true, false)
+                        .on_hover_text(i18n::t("Local transforms: run your own programs"))
                         .clicked()
                     {
                         self.win_local = true;
                     }
                 });
-                group(ui, "Jobs", |ui| {
+                group(ui, i18n::t("Jobs"), |ui| {
                     if big(
                         ui,
                         Ic::Stop,
-                        "Stop all",
+                        i18n::t("Stop all"),
                         !self.jobs.running.is_empty(),
                         false,
                     )
@@ -3408,15 +3496,15 @@ impl App {
                 });
             }
             RibbonTab::ImportExport => {
-                group(ui, "Import", |ui| {
-                    if big(ui, Ic::Table, "Table", true, false)
-                        .on_hover_text("CSV / Excel (.csv .xlsx .xls)")
+                group(ui, i18n::t("Import"), |ui| {
+                    if big(ui, Ic::Table, i18n::t("Table"), true, false)
+                        .on_hover_text(i18n::t("CSV / Excel (.csv .xlsx .xls)"))
                         .clicked()
                     {
                         self.start_csv_import();
                     }
-                    if big(ui, Ic::Import, "Graph file", true, false)
-                        .on_hover_text("Maltego graph / bundle / GraphML / evidence zip")
+                    if big(ui, Ic::Import, i18n::t("Graph file"), true, false)
+                        .on_hover_text(i18n::t("Maltego graph / bundle / GraphML / evidence zip"))
                         .clicked()
                     {
                         if let Some(p) = rfd::FileDialog::new()
@@ -3429,8 +3517,8 @@ impl App {
                             self.open_path(p);
                         }
                     }
-                    if big(ui, Ic::Text, "Text", true, false)
-                        .on_hover_text("Paste text and auto-detect entities")
+                    if big(ui, Ic::Text, i18n::t("Text"), true, false)
+                        .on_hover_text(i18n::t("Paste text and auto-detect entities"))
                         .clicked()
                     {
                         self.text_import = Some(TextImport {
@@ -3480,12 +3568,12 @@ impl App {
                         ],
                     ),
                 ];
-                group(ui, "Export", |ui| {
+                group(ui, i18n::t("Export"), |ui| {
                     for (id, ic, name, items) in groups {
-                        dropdown(ui, id, ic, name, true, |ui| {
+                        dropdown(ui, id, ic, i18n::t(name), true, |ui| {
                             let mut pick = None;
                             for (k, label) in items {
-                                if ui.button(*label).clicked() {
+                                if ui.button(i18n::t(label)).clicked() {
                                     pick = Some(*k);
                                 }
                             }
@@ -3496,35 +3584,35 @@ impl App {
                         });
                     }
                 });
-                group(ui, "File", |ui| {
-                    if big(ui, Ic::SaveAs, "Save as", true, false).clicked() {
+                group(ui, i18n::t("File"), |ui| {
+                    if big(ui, Ic::SaveAs, i18n::t("Save as"), true, false).clicked() {
                         self.save_as();
                     }
                 });
             }
             RibbonTab::Settings => {
-                group(ui, "Settings", |ui| {
-                    if big(ui, Ic::Settings, "Settings & keys", true, false).clicked() {
+                group(ui, i18n::t("Settings"), |ui| {
+                    if big(ui, Ic::Settings, i18n::t("Settings & keys"), true, false).clicked() {
                         self.win_settings = true;
                     }
-                    if big(ui, Ic::Types, "Entity types", true, false)
-                        .on_hover_text("Create your own entity types")
+                    if big(ui, Ic::Types, i18n::t("Entity types"), true, false)
+                        .on_hover_text(i18n::t("Create your own entity types"))
                         .clicked()
                     {
                         self.win_types = true;
                     }
-                    if big(ui, Ic::Associate, "File types", true, false)
-                        .on_hover_text(
+                    if big(ui, Ic::Associate, i18n::t("File types"), true, false)
+                        .on_hover_text(i18n::t(
                             "Open .mthx / .madhu files with mThreads when double-clicked",
-                        )
+                        ))
                         .clicked()
                     {
                         self.associate_files();
                     }
                 });
                 self.appearance_group(ui);
-                group(ui, "Help", |ui| {
-                    if big(ui, Ic::Help, "Shortcuts & about", true, false).clicked() {
+                group(ui, i18n::t("Help"), |ui| {
+                    if big(ui, Ic::Help, i18n::t("Shortcuts & about"), true, false).clicked() {
                         self.win_about = true;
                     }
                 });
@@ -3536,21 +3624,32 @@ impl App {
     fn appearance_group(&mut self, ui: &mut egui::Ui) {
         use ribbon::{column, group};
         let mut changed = false;
-        group(ui, "Appearance", |ui| {
+        group(ui, i18n::t("Appearance"), |ui| {
             column(ui, |ui| {
                 for t in theme::Theme::ALL {
                     changed |= ui
-                        .radio_value(&mut self.settings.theme, t, t.name())
+                        .radio_value(&mut self.settings.theme, t, i18n::theme_name(t))
                         .changed();
                 }
             });
             column(ui, |ui| {
                 changed |= ui
-                    .radio_value(&mut self.settings.node_style, NodeStyle::Icons, "Icons")
+                    .radio_value(&mut self.settings.node_style, NodeStyle::Icons, i18n::t("Icons"))
                     .changed();
                 changed |= ui
-                    .radio_value(&mut self.settings.node_style, NodeStyle::Circles, "Circles")
+                    .radio_value(
+                        &mut self.settings.node_style,
+                        NodeStyle::Circles,
+                        i18n::t("Circles"),
+                    )
                     .changed();
+            });
+            column(ui, |ui| {
+                for lang in Language::ALL {
+                    changed |= ui
+                        .radio_value(&mut self.settings.language, lang, lang.name())
+                        .changed();
+                }
             });
         });
         if changed {
@@ -3561,18 +3660,20 @@ impl App {
     /// Drop-down panel for "New entity": click a type to add one in the middle of the view.
     fn new_entity_panel(&mut self, ui: &mut egui::Ui) -> bool {
         ui.label(
-            RichText::new("Click a type to add it to the graph")
+            RichText::new(i18n::t("Click a type to add it to the graph"))
                 .small()
                 .weak(),
         );
         let mut cats: BTreeMap<String, Vec<(String, String, String, Color32)>> = BTreeMap::new();
         for t in &self.types {
-            cats.entry(t.category.clone()).or_default().push((
-                t.id.clone(),
-                t.name.clone(),
-                t.glyph.clone(),
-                c32(t.color),
-            ));
+            cats.entry(i18n::etype_cat(&t.category).to_string())
+                .or_default()
+                .push((
+                    t.id.clone(),
+                    i18n::etype_name(&t.id, &t.name).to_string(),
+                    t.glyph.clone(),
+                    c32(t.color),
+                ));
         }
         let mut pick = None;
         ribbon::scroll_list(ui, "new_entity", |ui| {
@@ -3611,7 +3712,14 @@ impl App {
             let c = self.view_center_world()
                 + vec2((n * 37.0) % 120.0 - 60.0, (n * 23.0) % 80.0 - 40.0);
             self.add_entity_at(t, c);
-            self.push_log("New entity added: type its value in the Details panel.".into());
+            self.push_log(
+                if i18n::is_zh() {
+                    "已添加新实体：请在右侧详情面板中输入其值。"
+                } else {
+                    "New entity added: type its value in the Details panel."
+                }
+                .into(),
+            );
         }
         pick.is_some()
     }
@@ -3625,7 +3733,7 @@ impl App {
             .map(|e| e.etype.clone())
             .collect();
         if types.is_empty() {
-            ui.label("Select entities first");
+            ui.label(i18n::t("Select entities first"));
             return false;
         }
         let mut cats: BTreeMap<String, Vec<TfRow>> = BTreeMap::new();
@@ -3635,18 +3743,20 @@ impl App {
                     .key
                     .map(|k| self.settings.key(k).trim().is_empty())
                     .unwrap_or(false);
-                cats.entry(t.category.clone()).or_default().push((
-                    t.id.clone(),
-                    t.name.clone(),
-                    t.desc.clone(),
-                    missing,
-                ));
+                cats.entry(i18n::tf_cat(&t.category).to_string())
+                    .or_default()
+                    .push((
+                        t.id.clone(),
+                        i18n::tf_name(&t.id, &t.name).to_string(),
+                        i18n::tf_desc(&t.id, &t.desc).to_string(),
+                        missing,
+                    ));
             }
         }
         let mut run: Option<Vec<String>> = None;
         if ui
-            .button(RichText::new("Run all applicable transforms").strong())
-            .on_hover_text("Runs every keyless transform in every category")
+            .button(RichText::new(i18n::t("Run all applicable transforms")).strong())
+            .on_hover_text(i18n::t("Runs every keyless transform in every category"))
             .clicked()
         {
             run = Some(
@@ -3664,14 +3774,18 @@ impl App {
                     .id_salt(("tf_cat", cat))
                     .show(ui, |ui| {
                         if ui
-                            .button(RichText::new("Run all in this category").strong())
+                            .button(RichText::new(i18n::t("Run all in this category")).strong())
                             .clicked()
                         {
                             run = Some(list.iter().filter(|x| !x.3).map(|x| x.0.clone()).collect());
                         }
                         for (id, name, desc, missing) in list {
                             let label = if *missing {
-                                format!("{}  (needs key)", name)
+                                if i18n::is_zh() {
+                                    format!("{}（需要密钥）", name)
+                                } else {
+                                    format!("{}  (needs key)", name)
+                                }
                             } else {
                                 name.clone()
                             };
@@ -3752,14 +3866,14 @@ impl App {
 
     fn palette_ui(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
-        theme::caption(ui, "Entity palette");
+        theme::caption(ui, i18n::t("Entity palette"));
         ui.add(
             egui::TextEdit::singleline(&mut self.palette_filter)
-                .hint_text("Search types…")
+                .hint_text(i18n::t("Search types…"))
                 .desired_width(f32::INFINITY),
         );
         ui.label(
-            RichText::new("Drag onto the graph, or click +")
+            RichText::new(i18n::t("Drag onto the graph, or click +"))
                 .small()
                 .weak(),
         );
@@ -3767,22 +3881,29 @@ impl App {
         let f = self.palette_filter.to_lowercase();
         let mut cats: BTreeMap<String, Vec<EntityType>> = BTreeMap::new();
         for t in &self.types {
+            let disp_name = i18n::etype_name(&t.id, &t.name);
+            let disp_cat = i18n::etype_cat(&t.category);
             if f.is_empty()
+                || disp_name.to_lowercase().contains(&f)
                 || t.name.to_lowercase().contains(&f)
+                || disp_cat.to_lowercase().contains(&f)
                 || t.category.to_lowercase().contains(&f)
             {
-                cats.entry(t.category.clone()).or_default().push(t.clone());
+                cats.entry(disp_cat.to_string()).or_default().push(t.clone());
             }
         }
         let mut add: Option<String> = None;
         egui::ScrollArea::vertical()
             .id_salt("palette")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (cat, list) in cats {
                     egui::CollapsingHeader::new(RichText::new(&cat).strong())
                         .default_open(true)
                         .show(ui, |ui| {
                             for t in list {
+                                let disp_name = i18n::etype_name(&t.id, &t.name);
+                                let disp_desc = i18n::etype_desc(&t.id, &t.description);
                                 ui.horizontal(|ui| {
                                     let (r, p) =
                                         ui.allocate_painter(vec2(18.0, 20.0), Sense::hover());
@@ -3810,18 +3931,22 @@ impl App {
                                         egui::Id::new(("palette", &t.id)),
                                         t.id.clone(),
                                         |ui| {
-                                            ui.label(&t.name);
+                                            ui.label(disp_name);
                                         },
                                     )
                                     .response
                                     .on_hover_cursor(egui::CursorIcon::Grab)
-                                    .on_hover_text(&t.description);
+                                    .on_hover_text(disp_desc);
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
+                                            // Leave room for the floating scrollbar on the right.
+                                            ui.add_space(14.0);
                                             if ui
                                                 .add(egui::Button::new("+").small().frame(false))
-                                                .on_hover_text("Add to the centre of the graph")
+                                                .on_hover_text(i18n::t(
+                                                    "Add to the centre of the graph",
+                                                ))
                                                 .clicked()
                                             {
                                                 add = Some(t.id.clone());
@@ -3841,11 +3966,11 @@ impl App {
 
     fn log_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            theme::caption(ui, "Output");
-            if ui.small_button("Clear").clicked() {
+            theme::caption(ui, i18n::t("Output"));
+            if ui.small_button(i18n::t("Clear")).clicked() {
                 self.log.clear();
             }
-            if ui.small_button("Copy").clicked() {
+            if ui.small_button(i18n::t("Copy")).clicked() {
                 ui.ctx().copy_text(self.log.join("\n"));
             }
             if !self.jobs.running.is_empty() {
@@ -3854,7 +3979,7 @@ impl App {
                 for j in self.jobs.running.values() {
                     ui.label(RichText::new(&j.label).small());
                 }
-                if ui.small_button("Stop all").clicked() {
+                if ui.small_button(i18n::t("Stop all")).clicked() {
                     self.jobs.stop_all();
                 }
             }
@@ -3884,10 +4009,10 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             for (tab, name) in [
-                (RightTab::Details, "Details"),
-                (RightTab::Run, "Run"),
-                (RightTab::Overview, "Overview"),
-                (RightTab::Investigate, "Investigate"),
+                (RightTab::Details, i18n::t("Details")),
+                (RightTab::Run, i18n::t("Run")),
+                (RightTab::Overview, i18n::t("Overview")),
+                (RightTab::Investigate, i18n::t("Investigate")),
             ] {
                 let on = self.right == tab;
                 let txt = if on {
@@ -3931,11 +4056,11 @@ impl App {
                 self.link_details(ui, lid);
                 return;
             }
-            ui.label("Nothing selected.");
+            ui.label(i18n::t("Nothing selected."));
             ui.add_space(8.0);
-            ui.label(RichText::new(
+            ui.label(RichText::new(i18n::t(
                 "• Click an entity to see and edit its properties.\n• Drag on empty space to box-select; Ctrl+click to add.\n• Shift+drag from one entity to another to draw a link.\n• Right-click for transforms, machines, bookmarks and more.\n• Right/middle-drag pans, scroll wheel zooms.",
-            )
+            ))
             .weak());
             return;
         }
@@ -3979,17 +4104,21 @@ impl App {
             .num_columns(2)
             .spacing([8.0, 5.0])
             .show(ui, |ui| {
-                ui.label("Type");
+                ui.label(i18n::t("Type"));
                 egui::ComboBox::from_id_salt("etype")
                     .selected_text(&tname)
                     .width(200.0)
                     .show_ui(ui, |ui| {
                         for t in &self.types {
-                            ui.selectable_value(&mut e.etype, t.id.clone(), &t.name);
+                            ui.selectable_value(
+                                &mut e.etype,
+                                t.id.clone(),
+                                i18n::etype_name(&t.id, &t.name),
+                            );
                         }
                     });
                 ui.end_row();
-                ui.label("Value");
+                ui.label(i18n::t("Value"));
                 let r =
                     ui.add(egui::TextEdit::singleline(&mut e.value).desired_width(f32::INFINITY));
                 if self.focus_value {
@@ -3997,20 +4126,23 @@ impl App {
                     self.focus_value = false;
                 }
                 ui.end_row();
-                ui.label("Weight");
+                ui.label(i18n::t("Weight"));
                 ui.add(egui::DragValue::new(&mut e.weight).range(-1000..=1000));
                 ui.end_row();
-                ui.label("Pinned");
-                ui.checkbox(&mut e.pinned, "fixed in layouts");
+                ui.label(i18n::t("Pinned"));
+                ui.checkbox(&mut e.pinned, i18n::t("fixed in layouts"));
                 ui.end_row();
-                ui.label("Bookmark");
+                ui.label(i18n::t("Bookmark"));
                 ui.horizontal(|ui| {
-                    if ui.selectable_label(e.bookmark.is_none(), "none").clicked() {
+                    if ui
+                        .selectable_label(e.bookmark.is_none(), i18n::t("none"))
+                        .clicked()
+                    {
                         e.bookmark = None;
                     }
                     for (i, (name, c)) in BOOKMARKS.iter().enumerate() {
                         if dot_button(ui, c32(*c), e.bookmark == Some(i))
-                            .on_hover_text(*name)
+                            .on_hover_text(i18n::bookmark_name(name))
                             .clicked()
                         {
                             e.bookmark = Some(i);
@@ -4018,12 +4150,17 @@ impl App {
                     }
                 });
                 ui.end_row();
-                ui.label("Created");
+                ui.label(i18n::t("Created"));
                 ui.label(RichText::new(&e.created).weak());
                 ui.end_row();
             });
         ui.separator();
-        egui::CollapsingHeader::new(format!("Properties ({})", e.props.len()))
+        let props_hdr = if i18n::is_zh() {
+            format!("属性 ({})", e.props.len())
+        } else {
+            format!("Properties ({})", e.props.len())
+        };
+        egui::CollapsingHeader::new(props_hdr)
             .default_open(true)
             .show(ui, |ui| {
                 let mut remove = None;
@@ -4046,7 +4183,7 @@ impl App {
                             }
                             if ui
                                 .small_button("x")
-                                .on_hover_text("Remove property")
+                                .on_hover_text(i18n::t("Remove property"))
                                 .clicked()
                             {
                                 remove = Some(k.clone());
@@ -4055,13 +4192,17 @@ impl App {
                         }
                         ui.add_sized(
                             [90.0, 20.0],
-                            egui::TextEdit::singleline(&mut self.new_prop_k).hint_text("name"),
+                            egui::TextEdit::singleline(&mut self.new_prop_k)
+                                .hint_text(i18n::t("name")),
                         );
                         ui.add_sized(
                             [vw, 20.0],
-                            egui::TextEdit::singleline(&mut self.new_prop_v).hint_text("value"),
+                            egui::TextEdit::singleline(&mut self.new_prop_v)
+                                .hint_text(i18n::t("value")),
                         );
-                        if ui.small_button("Add").clicked() && !self.new_prop_k.trim().is_empty() {
+                        if ui.small_button(i18n::t("Add")).clicked()
+                            && !self.new_prop_k.trim().is_empty()
+                        {
                             e.props.insert(
                                 self.new_prop_k.trim().to_string(),
                                 self.new_prop_v.clone(),
@@ -4075,23 +4216,28 @@ impl App {
                     e.props.remove(&k);
                 }
             });
-        egui::CollapsingHeader::new("Notes")
+        egui::CollapsingHeader::new(i18n::t("Notes"))
             .default_open(true)
             .show(ui, |ui| {
                 ui.add(
                     egui::TextEdit::multiline(&mut e.notes)
                         .desired_rows(4)
                         .desired_width(f32::INFINITY)
-                        .hint_text("Analyst notes…"),
+                        .hint_text(i18n::t("Analyst notes…")),
                 );
             });
-        egui::CollapsingHeader::new(format!("Attachments ({})", e.attachments.len())).show(
+        let att_hdr = if i18n::is_zh() {
+            format!("附件 ({})", e.attachments.len())
+        } else {
+            format!("Attachments ({})", e.attachments.len())
+        };
+        egui::CollapsingHeader::new(att_hdr).show(
             ui,
             |ui| {
                 let mut remove = None;
                 for (i, a) in e.attachments.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        if ui.small_button("Open").clicked() {
+                        if ui.small_button(i18n::t("Open")).clicked() {
                             let _ = open::that(a);
                         }
                         if ui.small_button("x").clicked() {
@@ -4103,14 +4249,14 @@ impl App {
                 if let Some(i) = remove {
                     e.attachments.remove(i);
                 }
-                if ui.button("Attach file…").clicked() {
+                if ui.button(i18n::t("Attach file…")).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_file() {
                         e.attachments.push(p.display().to_string());
                     }
                 }
             },
         );
-        egui::CollapsingHeader::new("Links")
+        egui::CollapsingHeader::new(i18n::t("Links"))
             .default_open(true)
             .show(ui, |ui| {
                 let mut inc: Vec<(Id, String)> = vec![];
@@ -4123,7 +4269,12 @@ impl App {
                         out.push((l.to, l.label.clone()));
                     }
                 }
-                ui.label(RichText::new(format!("Incoming ({})", inc.len())).strong());
+                let inc_hdr = if i18n::is_zh() {
+                    format!("入向连接 ({})", inc.len())
+                } else {
+                    format!("Incoming ({})", inc.len())
+                };
+                ui.label(RichText::new(inc_hdr).strong());
                 for (o, label) in inc.iter().take(200) {
                     if let Some(oe) = self.graph.entities.get(o) {
                         if ui
@@ -4134,7 +4285,12 @@ impl App {
                         }
                     }
                 }
-                ui.label(RichText::new(format!("Outgoing ({})", out.len())).strong());
+                let out_hdr = if i18n::is_zh() {
+                    format!("出向连接 ({})", out.len())
+                } else {
+                    format!("Outgoing ({})", out.len())
+                };
+                ui.label(RichText::new(out_hdr).strong());
                 for (o, label) in out.iter().take(200) {
                     if let Some(oe) = self.graph.entities.get(o) {
                         if ui
@@ -4148,10 +4304,10 @@ impl App {
             });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Open in browser").clicked() {
+            if ui.button(i18n::t("Open in browser")).clicked() {
                 let _ = open::that(browser_url(&e));
             }
-            if ui.button("Copy value").clicked() {
+            if ui.button(i18n::t("Copy value")).clicked() {
                 ui.ctx().copy_text(e.value.clone());
             }
         });
@@ -4209,18 +4365,18 @@ impl App {
                             .on_hover_text(p.display().to_string());
                         ui.horizontal_wrapped(|ui| {
                             if ui
-                                .button("Open")
-                                .on_hover_text("Open with the default app")
+                                .button(i18n::t("Open"))
+                                .on_hover_text(i18n::t("Open with the default app"))
                                 .clicked()
                             {
                                 let _ = open::that(p);
                             }
-                            if ui.button("Show in folder").clicked() {
+                            if ui.button(i18n::t("Show in folder")).clicked() {
                                 media::show_in_folder(p);
                             }
                             if ui
-                                .button("Replace…")
-                                .on_hover_text("Point this entity at another file")
+                                .button(i18n::t("Replace…"))
+                                .on_hover_text(i18n::t("Point this entity at another file"))
                                 .clicked()
                             {
                                 replace = rfd::FileDialog::new().pick_file();
@@ -4228,9 +4384,9 @@ impl App {
                         });
                     }
                     None => {
-                        ui.colored_label(theme::ERR, "File not found");
+                        ui.colored_label(theme::ERR, i18n::t("File not found"));
                         ui.label(RichText::new(&stored).small().weak());
-                        if ui.button("Locate file…").clicked() {
+                        if ui.button(i18n::t("Locate file…")).clicked() {
                             replace = rfd::FileDialog::new().pick_file();
                         }
                     }
@@ -4271,13 +4427,13 @@ impl App {
                             .corner_radius(36),
                     );
                 } else if e.props.contains_key(media::PHOTO) {
-                    ui.colored_label(theme::ERR, "Photo not found");
+                    ui.colored_label(theme::ERR, i18n::t("Photo not found"));
                 }
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Photo").strong());
-                    choose = ui.button("Choose photo…").clicked();
+                    ui.label(RichText::new(i18n::t("Photo")).strong());
+                    choose = ui.button(i18n::t("Choose photo…")).clicked();
                     if e.props.contains_key(media::PHOTO) {
-                        clear = ui.button("Remove photo").clicked();
+                        clear = ui.button(i18n::t("Remove photo")).clicked();
                     }
                 });
             });
@@ -4328,7 +4484,7 @@ impl App {
                 }
                 if let Some(u) = &url {
                     if ui
-                        .button("Open profile")
+                        .button(i18n::t("Open profile"))
                         .on_hover_text(u.as_str())
                         .clicked()
                     {
@@ -4356,7 +4512,12 @@ impl App {
                     (plat, t.value.clone(), url)
                 })
                 .collect();
-            ui.label(RichText::new(format!("Social media ({})", profiles.len())).strong());
+            let sm_hdr = if i18n::is_zh() {
+                format!("社交媒体 ({})", profiles.len())
+            } else {
+                format!("Social media ({})", profiles.len())
+            };
+            ui.label(RichText::new(sm_hdr).strong());
             for (plat, value, url) in &profiles {
                 ui.horizontal(|ui| {
                     let p = social::by_name(plat).or_else(|| social::by_url(value));
@@ -4375,7 +4536,7 @@ impl App {
                     if let Some(u) = url {
                         if ui
                             .link(truncate(value, 42))
-                            .on_hover_text("Open in browser")
+                            .on_hover_text(i18n::t("Open in browser"))
                             .clicked()
                         {
                             let _ = open::that(u);
@@ -4386,8 +4547,10 @@ impl App {
                 });
             }
             if ui
-                .button("Add social media…")
-                .on_hover_text("LinkedIn, Instagram, Facebook, X, TikTok and more")
+                .button(i18n::t("Add social media…"))
+                .on_hover_text(i18n::t(
+                    "LinkedIn, Instagram, Facebook, X, TikTok and more",
+                ))
                 .clicked()
             {
                 self.open_social_picker(ui.ctx());
@@ -4395,8 +4558,10 @@ impl App {
         }
         if !e.props.contains_key(media::FILE)
             && ui
-                .button("Attach files…")
-                .on_hover_text("Add documents, images or videos linked to this entity")
+                .button(i18n::t("Attach files…"))
+                .on_hover_text(i18n::t(
+                    "Add documents, images or videos linked to this entity",
+                ))
                 .clicked()
         {
             attach = rfd::FileDialog::new().pick_files();
@@ -4406,7 +4571,12 @@ impl App {
     }
 
     fn multi_details(&mut self, ui: &mut egui::Ui, sel: &[Id]) {
-        ui.heading(format!("{} entities selected", sel.len()));
+        let hdr = if i18n::is_zh() {
+            format!("已选中 {} 个实体", sel.len())
+        } else {
+            format!("{} entities selected", sel.len())
+        };
+        ui.heading(hdr);
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for id in sel {
             *counts
@@ -4418,7 +4588,7 @@ impl App {
             for (t, n) in &counts {
                 ui.label(self.type_info(t).2);
                 ui.label(n.to_string());
-                if ui.small_button("only these").clicked() {
+                if ui.small_button(i18n::t("only these")).clicked() {
                     pick = Some(t.clone());
                 }
                 ui.end_row();
@@ -4431,13 +4601,13 @@ impl App {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label("Bookmark:");
-            if ui.small_button("none").clicked() {
+            ui.label(i18n::t("Bookmark:"));
+            if ui.small_button(i18n::t("none")).clicked() {
                 self.set_bookmark(None);
             }
             for (i, (name, c)) in BOOKMARKS.iter().enumerate() {
                 if dot_button(ui, c32(*c), false)
-                    .on_hover_text(*name)
+                    .on_hover_text(i18n::bookmark_name(name))
                     .clicked()
                 {
                     self.set_bookmark(Some(i));
@@ -4445,18 +4615,18 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("Merge into first").clicked() {
+            if ui.button(i18n::t("Merge into first")).clicked() {
                 self.merge_selected();
             }
-            if ui.button("Link first -> others").clicked() {
+            if ui.button(i18n::t("Link first -> others")).clicked() {
                 self.link_selected();
             }
-            if ui.button("Copy values").clicked() {
+            if ui.button(i18n::t("Copy values")).clicked() {
                 self.copy_values();
             }
         });
         if ui
-            .button(RichText::new("Delete selected").color(Color32::from_rgb(230, 90, 90)))
+            .button(RichText::new(i18n::t("Delete selected")).color(Color32::from_rgb(230, 90, 90)))
             .clicked()
         {
             self.delete_selected();
@@ -4490,23 +4660,23 @@ impl App {
             .get(&l.to)
             .map(|e| e.value.clone())
             .unwrap_or_default();
-        ui.heading("Link");
+        ui.heading(i18n::t("Link"));
         ui.label(format!(
             "{}  ->  {}",
             truncate(&from, 30),
             truncate(&to, 30)
         ));
         egui::Grid::new("link").num_columns(2).show(ui, |ui| {
-            ui.label("Label");
+            ui.label(i18n::t("Label"));
             ui.text_edit_singleline(&mut l.label);
             ui.end_row();
-            ui.label("Thickness");
+            ui.label(i18n::t("Thickness"));
             ui.add(egui::Slider::new(&mut l.thickness, 0.5..=8.0));
             ui.end_row();
-            ui.label("Colour");
+            ui.label(i18n::t("Colour"));
             ui.horizontal(|ui| {
                 let mut custom = l.color.is_some();
-                if ui.checkbox(&mut custom, "custom").changed() {
+                if ui.checkbox(&mut custom, i18n::t("custom")).changed() {
                     l.color = if custom { Some([90, 170, 255]) } else { None };
                 }
                 if let Some(c) = l.color.as_mut() {
@@ -4514,15 +4684,15 @@ impl App {
                 }
             });
             ui.end_row();
-            ui.label("Style");
-            ui.checkbox(&mut l.manual, "dashed (manual link)");
+            ui.label(i18n::t("Style"));
+            ui.checkbox(&mut l.manual, i18n::t("dashed (manual link)"));
             ui.end_row();
         });
-        if ui.button("Reverse direction").clicked() {
+        if ui.button(i18n::t("Reverse direction")).clicked() {
             std::mem::swap(&mut l.from, &mut l.to);
         }
         if ui
-            .button(RichText::new("Delete link").color(Color32::from_rgb(230, 90, 90)))
+            .button(RichText::new(i18n::t("Delete link")).color(Color32::from_rgb(230, 90, 90)))
             .clicked()
         {
             self.snapshot();
@@ -4549,23 +4719,29 @@ impl App {
             .map(|e| e.etype.clone())
             .collect();
         if types.is_empty() {
-            ui.label("Select one or more entities to see the transforms you can run on them.");
+            ui.label(i18n::t(
+                "Select one or more entities to see the transforms you can run on them.",
+            ));
             return;
         }
         ui.add(
             egui::TextEdit::singleline(&mut self.run_filter)
-                .hint_text("filter transforms")
+                .hint_text(i18n::t("filter transforms"))
                 .desired_width(f32::INFINITY),
         );
         let f = self.run_filter.to_lowercase();
         let mut cats: BTreeMap<String, Vec<&TransformInfo>> = BTreeMap::new();
         for t in &self.reg {
+            let disp_name = i18n::tf_name(&t.id, &t.name);
+            let disp_cat = i18n::tf_cat(&t.category);
             if types.iter().any(|ty| t.accepts(ty))
                 && (f.is_empty()
+                    || disp_name.to_lowercase().contains(&f)
                     || t.name.to_lowercase().contains(&f)
+                    || disp_cat.to_lowercase().contains(&f)
                     || t.category.to_lowercase().contains(&f))
             {
-                cats.entry(t.category.clone()).or_default().push(t);
+                cats.entry(disp_cat.to_string()).or_default().push(t);
             }
         }
         let mut run: Option<Vec<String>> = None;
@@ -4579,7 +4755,9 @@ impl App {
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Run all").small().color(theme::accent_soft()),
+                            RichText::new(i18n::t("Run all"))
+                                .small()
+                                .color(theme::accent_soft()),
                         )
                         .frame(false),
                     )
@@ -4601,18 +4779,23 @@ impl App {
                         .key
                         .map(|k| self.settings.key(k).trim().is_empty())
                         .unwrap_or(false);
+                    let disp_name = i18n::tf_name(&t.id, &t.name);
+                    let disp_desc = i18n::tf_desc(&t.id, &t.desc);
                     let txt = if missing {
-                        RichText::new(format!("{}  (needs key)", t.name))
+                        if i18n::is_zh() {
+                            RichText::new(format!("{}（需要密钥）", disp_name))
+                        } else {
+                            RichText::new(format!("{}  (needs key)", disp_name))
+                        }
                     } else {
-                        RichText::new(&t.name)
+                        RichText::new(disp_name)
                     };
                     if theme::run_row(ui, txt, !missing)
-                        .on_hover_text(format!(
-                            "{}\nInputs: {}\nid: {}",
-                            t.desc,
-                            t.inputs.join(", "),
-                            t.id
-                        ))
+                        .on_hover_text(if i18n::is_zh() {
+                            format!("{}\n输入：{}\nid：{}", disp_desc, t.inputs.join(", "), t.id)
+                        } else {
+                            format!("{}\nInputs: {}\nid: {}", disp_desc, t.inputs.join(", "), t.id)
+                        })
                         .clicked()
                     {
                         run = Some(vec![t.id.clone()]);
@@ -4621,12 +4804,12 @@ impl App {
             });
         }
         ui.separator();
-        egui::CollapsingHeader::new(RichText::new("Machines").strong())
+        egui::CollapsingHeader::new(RichText::new(i18n::t("Machines")).strong())
             .default_open(true)
             .show(ui, |ui| {
                 for (i, m) in self.machines.iter().enumerate() {
-                    if theme::run_row(ui, RichText::new(&m.name), true)
-                        .on_hover_text(&m.description)
+                    if theme::run_row(ui, RichText::new(i18n::machine_name(&m.name)), true)
+                        .on_hover_text(i18n::machine_desc(&m.name, &m.description))
                         .clicked()
                     {
                         run_m = Some(i);
@@ -4642,27 +4825,39 @@ impl App {
     }
 
     fn overview_ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Graph overview");
-        ui.label(format!(
-            "{} entities, {} links",
-            self.graph.entities.len(),
-            self.graph.links.len()
-        ));
+        ui.heading(i18n::t("Graph overview"));
+        let counts_txt = if i18n::is_zh() {
+            format!(
+                "{} 个实体，{} 条连接",
+                self.graph.entities.len(),
+                self.graph.links.len()
+            )
+        } else {
+            format!(
+                "{} entities, {} links",
+                self.graph.entities.len(),
+                self.graph.links.len()
+            )
+        };
+        ui.label(counts_txt);
         let bm = self
             .graph
             .entities
             .values()
             .filter(|e| e.bookmark.is_some())
             .count();
-        ui.label(format!(
-            "{} bookmarked, {} with notes",
-            bm,
-            self.graph
-                .entities
-                .values()
-                .filter(|e| !e.notes.is_empty())
-                .count()
-        ));
+        let notes = self
+            .graph
+            .entities
+            .values()
+            .filter(|e| !e.notes.is_empty())
+            .count();
+        let meta_txt = if i18n::is_zh() {
+            format!("{} 个已书签标记，{} 个含备注", bm, notes)
+        } else {
+            format!("{} bookmarked, {} with notes", bm, notes)
+        };
+        ui.label(meta_txt);
         ui.separator();
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for e in self.graph.entities.values() {
@@ -4674,16 +4869,16 @@ impl App {
             .striped(true)
             .num_columns(4)
             .show(ui, |ui| {
-                ui.strong("Type");
-                ui.strong("Count");
+                ui.strong(i18n::t("Type"));
+                ui.strong(i18n::t("Count"));
                 ui.strong("");
-                ui.strong("Visible");
+                ui.strong(i18n::t("Visible"));
                 ui.end_row();
                 for (t, n) in &counts {
                     let (c, _, name) = self.type_info(t);
                     ui.label(RichText::new(name).color(c));
                     ui.label(n.to_string());
-                    if ui.small_button("select").clicked() {
+                    if ui.small_button(i18n::t("select")).clicked() {
                         sel = Some(t.clone());
                     }
                     let mut vis = !self.hidden_types.contains(t);
@@ -4709,14 +4904,19 @@ impl App {
         let mut rows: Vec<(Id, usize, usize, usize)> = vec![]; // id, distance, links, shared neighbours
         if sel.len() == 1 {
             let focus = sel[0];
-            ui.heading("Connection strength");
-            ui.label(
-                RichText::new(format!(
+            ui.heading(i18n::t("Connection strength"));
+            let hint = if i18n::is_zh() {
+                format!(
+                    "按与 '{}' 的接近程度及共同邻居数排序。",
+                    truncate(&self.graph.entities[&focus].value, 30)
+                )
+            } else {
+                format!(
                     "Entities ranked by closeness to '{}' and shared neighbours.",
                     truncate(&self.graph.entities[&focus].value, 30)
-                ))
-                .weak(),
-            );
+                )
+            };
+            ui.label(RichText::new(hint).weak());
             let dist = self.graph.distances(focus);
             let adj = self.graph.adjacency();
             let mine: HashSet<Id> = adj
@@ -4736,10 +4936,12 @@ impl App {
             }
             rows.sort_by_key(|r| (r.1, std::cmp::Reverse(r.3), std::cmp::Reverse(r.2)));
         } else {
-            ui.heading("Most connected entities");
+            ui.heading(i18n::t("Most connected entities"));
             ui.label(
-                RichText::new("Select a single entity to rank everything by its connection to it.")
-                    .weak(),
+                RichText::new(i18n::t(
+                    "Select a single entity to rank everything by its connection to it.",
+                ))
+                .weak(),
             );
             for e in self.graph.entities.values() {
                 let links = deg.get(&e.id).map(|x| x.0 + x.1).unwrap_or(0);
@@ -4752,11 +4954,11 @@ impl App {
             .striped(true)
             .num_columns(5)
             .show(ui, |ui| {
-                ui.strong("Entity");
-                ui.strong("Type");
-                ui.strong("Hops");
-                ui.strong("Links");
-                ui.strong("Shared");
+                ui.strong(i18n::t("Entity"));
+                ui.strong(i18n::t("Type"));
+                ui.strong(i18n::t("Hops"));
+                ui.strong(i18n::t("Links"));
+                ui.strong(i18n::t("Shared"));
                 ui.end_row();
                 for (id, d, l, s) in rows.iter().take(150) {
                     let e = &self.graph.entities[id];
@@ -4782,7 +4984,7 @@ impl App {
 
     fn list_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label("Filter");
+            ui.label(i18n::t("Filter"));
             ui.add(egui::TextEdit::singleline(&mut self.list_filter).desired_width(260.0));
         });
         let deg = self.graph.degrees();
@@ -4818,7 +5020,7 @@ impl App {
                     w: e.weight,
                     bm: e
                         .bookmark
-                        .map(|b| BOOKMARKS[b % 5].0.to_string())
+                        .map(|b| i18n::bookmark_name(BOOKMARKS[b % 5].0).to_string())
                         .unwrap_or_default(),
                     props: e.props.len(),
                 }
@@ -4844,11 +5046,24 @@ impl App {
                 o.reverse()
             }
         });
-        ui.label(RichText::new(format!("{} entities", rows.len())).weak());
+        let cnt_txt = if i18n::is_zh() {
+            format!("{} 个实体", rows.len())
+        } else {
+            format!("{} entities", rows.len())
+        };
+        ui.label(RichText::new(cnt_txt).weak());
         let mut sort_click = None;
         let mut clicked: Option<(Id, bool)> = None;
         let ctrl = ui.input(|i| i.modifiers.command);
-        let names = ["Type", "Value", "In", "Out", "Weight", "Bookmark", "Props"];
+        let names = [
+            i18n::t("Type"),
+            i18n::t("Value"),
+            i18n::t("In"),
+            i18n::t("Out"),
+            i18n::t("Weight"),
+            i18n::t("Bookmark"),
+            i18n::t("Props"),
+        ];
         TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
@@ -4953,25 +5168,28 @@ impl App {
         };
         let mut open = true;
         let mut go = false;
-        egui::Window::new("Password required")
+        egui::Window::new(i18n::t("Password required"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label(format!(
-                    "{} is encrypted.",
-                    path.file_name()
-                        .map(|f| f.to_string_lossy().to_string())
-                        .unwrap_or_default()
-                ));
+                let fname = path
+                    .file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                ui.label(if i18n::is_zh() {
+                    format!("{} 已加密。", fname)
+                } else {
+                    format!("{} is encrypted.", fname)
+                });
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut pw)
                         .password(true)
-                        .hint_text("password"),
+                        .hint_text(i18n::t("password")),
                 );
                 r.request_focus();
                 if (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                    || ui.button("Open").clicked()
+                    || ui.button(i18n::t("Open")).clicked()
                 {
                     go = true;
                 }
@@ -4986,11 +5204,11 @@ impl App {
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.win_settings;
         let mut save = false;
-        egui::Window::new("Settings").open(&mut open).default_width(560.0).vscroll(true).show(ctx, |ui| {
+        egui::Window::new(i18n::t("Settings")).open(&mut open).default_width(560.0).vscroll(true).show(ctx, |ui| {
             let s = &mut self.settings;
-            ui.heading("Transforms");
+            ui.heading(i18n::t("Transforms"));
             egui::Grid::new("set").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                ui.label("DNS-over-HTTPS resolver");
+                ui.label(i18n::t("DNS-over-HTTPS resolver"));
                 ui.horizontal(|ui| {
                     egui::ComboBox::from_id_salt("doh").selected_text(s.doh_url.clone()).width(260.0).show_ui(ui, |ui| {
                         ui.selectable_value(&mut s.doh_url, "https://dns.google/resolve".to_string(), "Google");
@@ -4999,17 +5217,17 @@ impl App {
                     });
                 });
                 ui.end_row();
-                ui.label("Max results per transform");
+                ui.label(i18n::t("Max results per transform"));
                 ui.horizontal(|ui| {
                     for n in [12usize, 50, 256, 1000, 10000] {
                         ui.selectable_value(&mut s.result_limit, n, n.to_string());
                     }
                 });
                 ui.end_row();
-                ui.label("HTTP timeout (s)");
+                ui.label(i18n::t("HTTP timeout (s)"));
                 ui.add(egui::Slider::new(&mut s.timeout_secs, 5..=120));
                 ui.end_row();
-                ui.label("Parallel transform runs");
+                ui.label(i18n::t("Parallel transform runs"));
                 ui.add(egui::Slider::new(&mut s.max_concurrent, 1..=32));
                 ui.end_row();
                 ui.label("User-Agent");
@@ -5017,8 +5235,8 @@ impl App {
                 ui.end_row();
             });
             ui.separator();
-            ui.heading("API keys (optional)");
-            ui.label(RichText::new("Keys are stored only in your local settings file. Transforms that need a key are marked '(needs key)'.").weak());
+            ui.heading(i18n::t("API keys (optional)"));
+            ui.label(RichText::new(i18n::t("Keys are stored only in your local settings file. Transforms that need a key are marked '(needs key)'.")).weak());
             egui::Grid::new("keys").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                 for (label, v) in [
                     ("VirusTotal", &mut s.virustotal_key),
@@ -5032,25 +5250,36 @@ impl App {
                 }
             });
             ui.separator();
-            ui.heading("Common subdomain wordlist");
+            ui.heading(i18n::t("Common subdomain wordlist"));
             ui.add(egui::TextEdit::multiline(&mut s.common_subdomains).desired_rows(4).desired_width(f32::INFINITY));
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label("Theme");
-                for t in theme::Theme::ALL {
-                    ui.radio_value(&mut s.theme, t, t.name());
+                ui.label(i18n::t("Language"));
+                for lang in Language::ALL {
+                    ui.radio_value(&mut s.language, lang, lang.name());
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("Entity style");
-                ui.radio_value(&mut s.node_style, NodeStyle::Icons, "Icons");
-                ui.radio_value(&mut s.node_style, NodeStyle::Circles, "Circles");
+                ui.label(i18n::t("Theme"));
+                for t in theme::Theme::ALL {
+                    ui.radio_value(&mut s.theme, t, i18n::theme_name(t));
+                }
             });
-            ui.checkbox(&mut s.auto_layout, "Re-layout (organic) when transforms finish");
-            ui.checkbox(&mut s.lock_layout, "Lock layout: existing entities don't move on auto re-layout");
-            ui.label(RichText::new(format!("Settings file: {}", Settings::dir().join("settings.json").display())).small().weak());
+            ui.horizontal(|ui| {
+                ui.label(i18n::t("Entity style"));
+                ui.radio_value(&mut s.node_style, NodeStyle::Icons, i18n::t("Icons"));
+                ui.radio_value(&mut s.node_style, NodeStyle::Circles, i18n::t("Circles"));
+            });
+            ui.checkbox(&mut s.auto_layout, i18n::t("Re-layout (organic) when transforms finish"));
+            ui.checkbox(&mut s.lock_layout, i18n::t("Lock layout: existing entities don't move on auto re-layout"));
+            let sf = if i18n::is_zh() {
+                format!("设置文件：{}", Settings::dir().join("settings.json").display())
+            } else {
+                format!("Settings file: {}", Settings::dir().join("settings.json").display())
+            };
+            ui.label(RichText::new(sf).small().weak());
             ui.add_space(6.0);
-            if ui.button(RichText::new("Save settings").strong()).clicked() {
+            if ui.button(RichText::new(i18n::t("Save settings")).strong()).clicked() {
                 save = true;
             }
         });
@@ -5062,32 +5291,42 @@ impl App {
 
     fn tm_window(&mut self, ctx: &egui::Context) {
         let mut open = self.win_tm;
-        egui::Window::new("Transform manager")
+        egui::Window::new(i18n::t("Transform manager"))
             .open(&mut open)
             .default_size([820.0, 520.0])
             .show(ctx, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.tm_filter)
-                        .hint_text("filter by name, category, input type or id"),
+                        .hint_text(i18n::t("filter by name, category, input type or id")),
                 );
                 let f = self.tm_filter.to_lowercase();
-                ui.label(RichText::new(format!("{} transforms available", self.reg.len())).weak());
+                let avail = if i18n::is_zh() {
+                    format!("共 {} 个可用转换", self.reg.len())
+                } else {
+                    format!("{} transforms available", self.reg.len())
+                };
+                ui.label(RichText::new(avail).weak());
                 egui::ScrollArea::both().id_salt("tm").show(ui, |ui| {
                     egui::Grid::new("tmg")
                         .striped(true)
                         .num_columns(5)
                         .spacing([12.0, 4.0])
                         .show(ui, |ui| {
-                            ui.strong("Transform");
-                            ui.strong("Category");
-                            ui.strong("Input types");
-                            ui.strong("Status");
-                            ui.strong("Id");
+                            ui.strong(i18n::t("Transform"));
+                            ui.strong(i18n::t("Category"));
+                            ui.strong(i18n::t("Input types"));
+                            ui.strong(i18n::t("Status"));
+                            ui.strong(i18n::t("Id"));
                             ui.end_row();
                             for t in &self.reg {
+                                let disp_name = i18n::tf_name(&t.id, &t.name);
+                                let disp_cat = i18n::tf_cat(&t.category);
+                                let disp_desc = i18n::tf_desc(&t.id, &t.desc);
                                 let hay = format!(
-                                    "{} {} {} {}",
+                                    "{} {} {} {} {} {}",
+                                    disp_name,
                                     t.name,
+                                    disp_cat,
                                     t.category,
                                     t.inputs.join(" "),
                                     t.id
@@ -5096,14 +5335,14 @@ impl App {
                                 if !f.is_empty() && !hay.contains(&f) {
                                     continue;
                                 }
-                                ui.label(&t.name).on_hover_text(&t.desc);
-                                ui.label(&t.category);
+                                ui.label(disp_name).on_hover_text(disp_desc);
+                                ui.label(disp_cat);
                                 ui.label(
                                     t.inputs
                                         .iter()
                                         .map(|i| {
                                             if i == "*" {
-                                                "any".to_string()
+                                                i18n::t("any").to_string()
                                             } else {
                                                 i.clone()
                                             }
@@ -5113,18 +5352,22 @@ impl App {
                                 );
                                 match t.key {
                                     Some(k) if self.settings.key(k).trim().is_empty() => ui.label(
-                                        RichText::new(format!("needs {} key", k))
-                                            .color(Color32::from_rgb(230, 160, 60)),
+                                        RichText::new(if i18n::is_zh() {
+                                            format!("需要 {} 密钥", k)
+                                        } else {
+                                            format!("needs {} key", k)
+                                        })
+                                        .color(Color32::from_rgb(230, 160, 60)),
                                     ),
                                     Some(_) => ui.label(
-                                        RichText::new("key set")
+                                        RichText::new(i18n::t("key set"))
                                             .color(Color32::from_rgb(80, 200, 120)),
                                     ),
-                                    None => ui.label("ready"),
+                                    None => ui.label(i18n::t("ready")),
                                 };
                                 if ui
                                     .small_button(&t.id)
-                                    .on_hover_text("copy id (for machines)")
+                                    .on_hover_text(i18n::t("copy id (for machines)"))
                                     .clicked()
                                 {
                                     ui.ctx().copy_text(t.id.clone());
@@ -5140,11 +5383,11 @@ impl App {
     fn local_window(&mut self, ctx: &egui::Context) {
         let mut open = self.win_local;
         let mut save = false;
-        egui::Window::new("Local transforms").open(&mut open).default_width(640.0).vscroll(true).show(ctx, |ui| {
-            ui.label("Run your own programs or scripts as transforms (Python, PowerShell, bash, anything).");
-            ui.label(RichText::new(
+        egui::Window::new(i18n::t("Local transforms")).open(&mut open).default_width(640.0).vscroll(true).show(ctx, |ui| {
+            ui.label(i18n::t("Run your own programs or scripts as transforms (Python, PowerShell, bash, anything)."));
+            ui.label(RichText::new(i18n::t(
                 "Arguments may use {value}, {type} and {props}. The entity is also passed in the env vars MTHREADS_VALUE, MTHREADS_TYPE, MTHREADS_PROPS.\nPrint one result per line:  Type|Value|Link label   or a JSON object {\"type\":..,\"value\":..,\"label\":..,\"props\":{..}}.",
-            )
+            ))
             .small()
             .weak());
             ui.separator();
@@ -5153,26 +5396,26 @@ impl App {
                 ui.push_id(i, |ui| {
                     ui.group(|ui| {
                         egui::Grid::new("lt").num_columns(2).show(ui, |ui| {
-                            ui.label("Name");
+                            ui.label(i18n::t("Name"));
                             ui.text_edit_singleline(&mut lt.name);
                             ui.end_row();
-                            ui.label("Category");
+                            ui.label(i18n::t("Category"));
                             ui.text_edit_singleline(&mut lt.category);
                             ui.end_row();
-                            ui.label("Command");
+                            ui.label(i18n::t("Command"));
                             ui.text_edit_singleline(&mut lt.command);
                             ui.end_row();
-                            ui.label("Arguments");
+                            ui.label(i18n::t("Arguments"));
                             ui.text_edit_singleline(&mut lt.args);
                             ui.end_row();
-                            ui.label("Input types");
-                            ui.text_edit_singleline(&mut lt.inputs).on_hover_text("comma-separated type ids, or * for any");
+                            ui.label(i18n::t("Input types"));
+                            ui.text_edit_singleline(&mut lt.inputs).on_hover_text(i18n::t("comma-separated type ids, or * for any"));
                             ui.end_row();
-                            ui.label("Timeout (s)");
+                            ui.label(i18n::t("Timeout (s)"));
                             ui.add(egui::DragValue::new(&mut lt.timeout_secs).range(0..=3600));
                             ui.end_row();
                         });
-                        if ui.small_button("Remove").clicked() {
+                        if ui.small_button(i18n::t("Remove")).clicked() {
                             remove = Some(i);
                         }
                     });
@@ -5182,7 +5425,7 @@ impl App {
                 self.settings.local_transforms.remove(i);
             }
             ui.horizontal(|ui| {
-                if ui.button("Add local transform").clicked() {
+                if ui.button(i18n::t("Add local transform")).clicked() {
                     let (cmd, args) = if cfg!(windows) {
                         ("powershell", "-NoProfile -Command \"Write-Output ('Phrase|' + '{value}'.ToUpper() + '|Uppercased')\"")
                     } else {
@@ -5197,7 +5440,7 @@ impl App {
                         timeout_secs: 30,
                     });
                 }
-                if ui.button(RichText::new("Save & reload").strong()).clicked() {
+                if ui.button(RichText::new(i18n::t("Save & reload")).strong()).clicked() {
                     save = true;
                 }
             });
@@ -5212,38 +5455,38 @@ impl App {
         let mut open = self.win_machines;
         let mut save = false;
         let mut copy_builtin: Option<Machine> = None;
-        egui::Window::new("Machines").open(&mut open).default_width(680.0).vscroll(true).show(ctx, |ui| {
-            ui.label("A machine runs steps in order. Each step lists transform ids (comma-separated); each transform runs on every entity found so far that it accepts. One step per line.");
-            ui.label(RichText::new("Find transform ids in Transforms > Transform manager (click an id to copy it).").small().weak());
+        egui::Window::new(i18n::t("Machines")).open(&mut open).default_width(680.0).vscroll(true).show(ctx, |ui| {
+            ui.label(i18n::t("A machine runs steps in order. Each step lists transform ids (comma-separated); each transform runs on every entity found so far that it accepts. One step per line."));
+            ui.label(RichText::new(i18n::t("Find transform ids in Transforms > Transform manager (click an id to copy it).")).small().weak());
             ui.separator();
-            ui.heading("Built-in");
+            ui.heading(i18n::t("Built-in"));
             for m in machines::builtin() {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&m.name).strong()).on_hover_text(machines::steps_text(&m));
-                    ui.label(RichText::new(&m.description).weak());
-                    if ui.small_button("copy to custom").clicked() {
+                    ui.label(RichText::new(i18n::machine_name(&m.name)).strong()).on_hover_text(machines::steps_text(&m));
+                    ui.label(RichText::new(i18n::machine_desc(&m.name, &m.description)).weak());
+                    if ui.small_button(i18n::t("copy to custom")).clicked() {
                         copy_builtin = Some(m.clone());
                     }
                 });
             }
             ui.separator();
-            ui.heading("Custom");
+            ui.heading(i18n::t("Custom"));
             let mut remove = None;
             for (i, b) in self.machine_bufs.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
                     ui.group(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Name");
+                            ui.label(i18n::t("Name"));
                             ui.text_edit_singleline(&mut b.name);
-                            if ui.small_button("Remove").clicked() {
+                            if ui.small_button(i18n::t("Remove")).clicked() {
                                 remove = Some(i);
                             }
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Description");
+                            ui.label(i18n::t("Description"));
                             ui.text_edit_singleline(&mut b.description);
                         });
-                        ui.label("Steps (one per line):");
+                        ui.label(i18n::t("Steps (one per line):"));
                         ui.add(egui::TextEdit::multiline(&mut b.steps).code_editor().desired_rows(4).desired_width(f32::INFINITY));
                     });
                 });
@@ -5252,10 +5495,10 @@ impl App {
                 self.machine_bufs.remove(i);
             }
             ui.horizontal(|ui| {
-                if ui.button("New machine").clicked() {
+                if ui.button(i18n::t("New machine")).clicked() {
                     self.machine_bufs.push(MachineBuf { name: "My machine".into(), description: String::new(), steps: "dns.to_ip, dns.to_mx\nnet.routing".into() });
                 }
-                if ui.button(RichText::new("Save machines").strong()).clicked() {
+                if ui.button(RichText::new(i18n::t("Save machines")).strong()).clicked() {
                     save = true;
                 }
             });
@@ -5302,17 +5545,17 @@ impl App {
     fn types_window(&mut self, ctx: &egui::Context) {
         let mut open = self.win_types;
         let mut save = false;
-        egui::Window::new("Custom entity types").open(&mut open).default_width(600.0).vscroll(true).show(ctx, |ui| {
-            ui.label("Add your own entity types (or override a built-in one by using its id). Local transforms can output them.");
+        egui::Window::new(i18n::t("Custom entity types")).open(&mut open).default_width(600.0).vscroll(true).show(ctx, |ui| {
+            ui.label(i18n::t("Add your own entity types (or override a built-in one by using its id). Local transforms can output them."));
             ui.separator();
             let mut remove = None;
             for (i, t) in self.settings.custom_types.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut t.id).hint_text("id").desired_width(100.0));
-                        ui.add(egui::TextEdit::singleline(&mut t.name).hint_text("name").desired_width(120.0));
-                        ui.add(egui::TextEdit::singleline(&mut t.category).hint_text("category").desired_width(100.0));
-                        ui.add(egui::TextEdit::singleline(&mut t.glyph).hint_text("icon text").desired_width(40.0));
+                        ui.add(egui::TextEdit::singleline(&mut t.id).hint_text(i18n::t("id")).desired_width(100.0));
+                        ui.add(egui::TextEdit::singleline(&mut t.name).hint_text(i18n::t("name")).desired_width(120.0));
+                        ui.add(egui::TextEdit::singleline(&mut t.category).hint_text(i18n::t("category")).desired_width(100.0));
+                        ui.add(egui::TextEdit::singleline(&mut t.glyph).hint_text(i18n::t("icon text")).desired_width(40.0));
                         ui.color_edit_button_srgb(&mut t.color);
                         if ui.small_button("x").clicked() {
                             remove = Some(i);
@@ -5324,7 +5567,7 @@ impl App {
                 self.settings.custom_types.remove(i);
             }
             ui.horizontal(|ui| {
-                if ui.button("Add type").clicked() {
+                if ui.button(i18n::t("Add type")).clicked() {
                     self.settings.custom_types.push(EntityType {
                         id: "Vehicle".into(),
                         name: "Vehicle".into(),
@@ -5334,7 +5577,7 @@ impl App {
                         description: String::new(),
                     });
                 }
-                if ui.button(RichText::new("Save & reload").strong()).clicked() {
+                if ui.button(RichText::new(i18n::t("Save & reload")).strong()).clicked() {
                     save = true;
                 }
             });
@@ -5347,16 +5590,21 @@ impl App {
 
     fn about_window(&mut self, ctx: &egui::Context) {
         let mut open = self.win_about;
-        egui::Window::new("About mThreads").open(&mut open).default_width(520.0).show(ctx, |ui| {
-            ui.heading("mThreads - OSINT link analysis");
-            ui.label(format!("Version {} · {} transforms · {} machines", env!("CARGO_PKG_VERSION"), self.reg.len(), self.machines.len()));
+        egui::Window::new(i18n::t("About mThreads")).open(&mut open).default_width(520.0).show(ctx, |ui| {
+            ui.heading(i18n::t("mThreads - OSINT link analysis"));
+            let ver = if i18n::is_zh() {
+                format!("版本 {} · {} 个转换 · {} 条任务链", env!("CARGO_PKG_VERSION"), self.reg.len(), self.machines.len())
+            } else {
+                format!("Version {} · {} transforms · {} machines", env!("CARGO_PKG_VERSION"), self.reg.len(), self.machines.len())
+            };
+            ui.label(ver);
             ui.separator();
-            ui.strong("Mouse");
-            ui.label("Click: select · Ctrl/Shift+click: add to selection · Drag empty space: box select\nDrag entity: move · Shift+drag entity->entity: create link\nRight/middle drag: pan · Wheel: zoom · Right-click: context menu\nDouble-click collection: expand it");
-            ui.strong("Keyboard");
-            ui.label("Ctrl+N new · Ctrl+O open · Ctrl+S save · Ctrl+Z / Ctrl+Y undo/redo\nCtrl+A select all · Ctrl+C copy values · Ctrl+V paste text as entities\nCtrl+F search · Delete: delete selection");
+            ui.strong(i18n::t("Mouse"));
+            ui.label(i18n::t("Click: select · Ctrl/Shift+click: add to selection · Drag empty space: box select\nDrag entity: move · Shift+drag entity->entity: create link\nRight/middle drag: pan · Wheel: zoom · Right-click: context menu\nDouble-click collection: expand it"));
+            ui.strong(i18n::t("Keyboard"));
+            ui.label(i18n::t("Ctrl+N new · Ctrl+O open · Ctrl+S save · Ctrl+Z / Ctrl+Y undo/redo\nCtrl+A select all · Ctrl+C copy values · Ctrl+V paste text as entities\nCtrl+F search · Delete: delete selection"));
             ui.separator();
-            ui.label(RichText::new("Public data sources: DNS-over-HTTPS (Google/Cloudflare/Quad9), crt.sh, rdap.org, RIPEstat, ipinfo.io, Shodan InternetDB & CVEDB, archive.org, Gravatar, GitHub, OpenStreetMap Nominatim, Wikipedia, DuckDuckGo, plus optional VirusTotal/Shodan keys. Respect each service's terms and rate limits, and only investigate targets you are authorised to.").small().weak());
+            ui.label(RichText::new(i18n::t("Public data sources: DNS-over-HTTPS (Google/Cloudflare/Quad9), crt.sh, rdap.org, RIPEstat, ipinfo.io, Shodan InternetDB & CVEDB, archive.org, Gravatar, GitHub, OpenStreetMap Nominatim, Wikipedia, DuckDuckGo, plus optional VirusTotal/Shodan keys. Respect each service's terms and rate limits, and only investigate targets you are authorised to.")).small().weak());
         });
         self.win_about = open;
     }
@@ -5368,18 +5616,31 @@ impl App {
         let mut open = true;
         let mut go = false;
         let types = self.types.clone();
-        egui::Window::new("Import table").open(&mut open).default_width(640.0).vscroll(true).show(ctx, |ui| {
-            ui.label(format!("{} — {} rows", ci.path, ci.rows.len()));
-            ui.label(RichText::new("Choose an entity type for each column. Ignored columns become properties of the row's first entity.").weak());
+        egui::Window::new(i18n::t("Import table")).open(&mut open).default_width(640.0).vscroll(true).show(ctx, |ui| {
+            let hdr = if i18n::is_zh() {
+                format!("{} — {} 行", ci.path, ci.rows.len())
+            } else {
+                format!("{} — {} rows", ci.path, ci.rows.len())
+            };
+            ui.label(hdr);
+            ui.label(RichText::new(i18n::t("Choose an entity type for each column. Ignored columns become properties of the row's first entity.")).weak());
             egui::Grid::new("csvmap").num_columns(3).striped(true).show(ui, |ui| {
                 for (i, h) in ci.headers.iter().enumerate() {
                     ui.label(RichText::new(h).strong());
                     let cur = ci.col_types[i].clone();
-                    let shown = if cur.is_empty() { "(ignore -> property)".to_string() } else { types.iter().find(|t| t.id == cur).map(|t| t.name.clone()).unwrap_or(cur.clone()) };
+                    let shown = if cur.is_empty() {
+                        i18n::t("(ignore -> property)").to_string()
+                    } else {
+                        types
+                            .iter()
+                            .find(|t| t.id == cur)
+                            .map(|t| i18n::etype_name(&t.id, &t.name).to_string())
+                            .unwrap_or(cur.clone())
+                    };
                     egui::ComboBox::from_id_salt(("csvcol", i)).selected_text(shown).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut ci.col_types[i], String::new(), "(ignore -> property)");
+                        ui.selectable_value(&mut ci.col_types[i], String::new(), i18n::t("(ignore -> property)"));
                         for t in &types {
-                            ui.selectable_value(&mut ci.col_types[i], t.id.clone(), &t.name);
+                            ui.selectable_value(&mut ci.col_types[i], t.id.clone(), i18n::etype_name(&t.id, &t.name));
                         }
                     });
                     ui.label(RichText::new(ci.rows.first().and_then(|r| r.get(i)).map(|s| truncate(s, 30)).unwrap_or_default()).weak());
@@ -5387,11 +5648,11 @@ impl App {
                 }
             });
             ui.separator();
-            ui.label("Links between entities in the same row:");
-            ui.radio_value(&mut ci.link_mode, 0, "none");
-            ui.radio_value(&mut ci.link_mode, 1, "chain (col1 -> col2 -> col3 …)");
-            ui.radio_value(&mut ci.link_mode, 2, "star (first column -> every other column)");
-            if ui.button(RichText::new("Import").strong()).clicked() {
+            ui.label(i18n::t("Links between entities in the same row:"));
+            ui.radio_value(&mut ci.link_mode, 0, i18n::t("none"));
+            ui.radio_value(&mut ci.link_mode, 1, i18n::t("chain (col1 -> col2 -> col3 …)"));
+            ui.radio_value(&mut ci.link_mode, 2, i18n::t("star (first column -> every other column)"));
+            if ui.button(RichText::new(i18n::t("Import")).strong()).clicked() {
                 go = true;
             }
         });
@@ -5410,19 +5671,29 @@ impl App {
         let mut go = false;
         let types = self.types.clone();
         let nsel = self.selected.len();
-        egui::Window::new("Import text").open(&mut open).default_width(560.0).show(ctx, |ui| {
-            ui.label("Paste any text: emails, domains, IPs, URLs, phones, hashes, CVEs, wallets… are detected automatically.");
+        egui::Window::new(i18n::t("Import text")).open(&mut open).default_width(560.0).show(ctx, |ui| {
+            ui.label(i18n::t("Paste any text: emails, domains, IPs, URLs, phones, hashes, CVEs, wallets… are detected automatically."));
             ui.add(egui::TextEdit::multiline(&mut ti.text).desired_rows(12).desired_width(f32::INFINITY));
-            ui.checkbox(&mut ti.per_line, "Treat every line as one entity of type:");
+            ui.checkbox(&mut ti.per_line, i18n::t("Treat every line as one entity of type:"));
             ui.add_enabled_ui(ti.per_line, |ui| {
-                egui::ComboBox::from_id_salt("ti_type").selected_text(ti.etype.clone()).show_ui(ui, |ui| {
+                let shown = types
+                    .iter()
+                    .find(|t| t.id == ti.etype)
+                    .map(|t| i18n::etype_name(&t.id, &t.name).to_string())
+                    .unwrap_or_else(|| ti.etype.clone());
+                egui::ComboBox::from_id_salt("ti_type").selected_text(shown).show_ui(ui, |ui| {
                     for t in &types {
-                        ui.selectable_value(&mut ti.etype, t.id.clone(), &t.name);
+                        ui.selectable_value(&mut ti.etype, t.id.clone(), i18n::etype_name(&t.id, &t.name));
                     }
                 });
             });
-            ui.add_enabled(nsel > 0, egui::Checkbox::new(&mut ti.link_to_selected, format!("Link from the {} selected entities", nsel)));
-            if ui.button(RichText::new("Import").strong()).clicked() {
+            let link_lbl = if i18n::is_zh() {
+                format!("从已选中的 {} 个实体建立连接", nsel)
+            } else {
+                format!("Link from the {} selected entities", nsel)
+            };
+            ui.add_enabled(nsel > 0, egui::Checkbox::new(&mut ti.link_to_selected, link_lbl));
+            if ui.button(RichText::new(i18n::t("Import")).strong()).clicked() {
                 go = true;
             }
         });
@@ -5503,7 +5774,7 @@ impl eframe::App for App {
             .show(ctx, |ui| self.log_ui(ui));
         egui::SidePanel::left("palette")
             .resizable(true)
-            .default_width(210.0)
+            .default_width(220.0)
             .show(ctx, |ui| self.palette_ui(ui));
         egui::SidePanel::right("side")
             .resizable(true)
@@ -5513,9 +5784,13 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().button_padding = vec2(8.0, 3.0);
                 ui.spacing_mut().item_spacing.x = 5.0;
-                ui.selectable_value(&mut self.central, CentralTab::Graph, "Graph");
-                ui.selectable_value(&mut self.central, CentralTab::List, "Entity list");
-                if !self.expanded.is_empty() && ui.small_button("re-collapse").clicked() {
+                ui.selectable_value(&mut self.central, CentralTab::Graph, i18n::t("Graph"));
+                ui.selectable_value(
+                    &mut self.central,
+                    CentralTab::List,
+                    i18n::t("Entity list"),
+                );
+                if !self.expanded.is_empty() && ui.small_button(i18n::t("re-collapse")).clicked() {
                     self.expanded.clear();
                 }
             });
@@ -5531,7 +5806,7 @@ impl eframe::App for App {
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Untitled".into()),
+                .unwrap_or_else(|| i18n::t("Untitled").into()),
             if self.dirty { " *" } else { "" }
         );
         if title != self.last_title {

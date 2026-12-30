@@ -19,6 +19,25 @@ pub struct LocalTransform {
     pub timeout_secs: u64,
 }
 
+/// The app's UI language.
+#[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq, Debug)]
+pub enum Language {
+    #[default]
+    ZhCn,
+    En,
+}
+
+impl Language {
+    pub const ALL: [Language; 2] = [Language::ZhCn, Language::En];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::ZhCn => "简体中文",
+            Language::En => "English",
+        }
+    }
+}
+
 /// The app's colour theme.
 #[derive(Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq, Debug)]
 pub enum Theme {
@@ -72,6 +91,7 @@ pub struct Settings {
     pub custom_types: Vec<EntityType>,
     pub custom_machines: Vec<Machine>,
     pub theme: Theme,
+    pub language: Language,
     pub node_style: NodeStyle,
     /// Old on/off switch from before `theme` existed; read only to migrate old settings files.
     #[serde(skip_serializing)]
@@ -99,6 +119,7 @@ impl Default for Settings {
             custom_types: vec![],
             custom_machines: vec![],
             theme: Theme::Dark,
+            language: Language::ZhCn,
             node_style: NodeStyle::Icons,
             dark_mode: true,
             auto_layout: false,

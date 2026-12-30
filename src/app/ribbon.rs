@@ -628,6 +628,7 @@ fn big_impl(ui: &mut Ui, ic: Ic, label: &str, enabled: bool, open: bool, arrow: 
         Sense::hover()
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 58.0), sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     if ui.is_rect_visible(rect) {
         button_bg(ui, rect, &resp, open);
         paint(
@@ -682,6 +683,7 @@ pub fn small(ui: &mut Ui, ic: Ic, label: &str, enabled: bool) -> Response {
         Sense::hover()
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 30.0, 22.0), sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     if ui.is_rect_visible(rect) {
         button_bg(ui, rect, &resp, false);
         paint(
@@ -709,6 +711,9 @@ pub fn toggle(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
     let (rect, mut resp) =
         ui.allocate_exact_size(vec2(galley.size().x + 30.0, 22.0), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *value, label)
+    });
     if resp.clicked() {
         *value = !*value;
         resp.mark_changed();
@@ -793,6 +798,9 @@ pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let col = if selected { fg } else { fg.gamma_multiply(0.7) };
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, col);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 26.0), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+    });
     if ui.is_rect_visible(rect) {
         if selected {
             ui.painter().rect_filled(

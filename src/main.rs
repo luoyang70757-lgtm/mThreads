@@ -3,6 +3,7 @@
 mod app;
 mod extract;
 mod formats;
+mod i18n;
 mod io;
 mod jobs;
 mod layout;

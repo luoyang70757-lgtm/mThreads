@@ -65,14 +65,26 @@ fn exec(ctx: &Ctx, t: &TransformInfo, e: &Snap, tx: &Sender<Msg>) -> Vec<Out> {
                 .iter()
                 .filter(|o| !(o.etype == e.etype && o.value.eq_ignore_ascii_case(&e.value)))
                 .count();
-            let _ = tx.send(Msg::Log(format!(
-                "OK  {} on {} '{}': {} result(s) in {:.1}s",
-                t.name,
-                e.etype,
-                e.value,
-                n,
-                start.elapsed().as_secs_f32()
-            )));
+            let msg = if crate::i18n::is_zh() {
+                format!(
+                    "完成  {}（{} '{}'）：{} 条结果，耗时 {:.1}s",
+                    crate::i18n::tf_name(&t.id, &t.name),
+                    crate::i18n::etype_name(&e.etype, &e.etype),
+                    e.value,
+                    n,
+                    start.elapsed().as_secs_f32()
+                )
+            } else {
+                format!(
+                    "OK  {} on {} '{}': {} result(s) in {:.1}s",
+                    t.name,
+                    e.etype,
+                    e.value,
+                    n,
+                    start.elapsed().as_secs_f32()
+                )
+            };
+            let _ = tx.send(Msg::Log(msg));
             let _ = tx.send(Msg::Result {
                 src: (e.etype.clone(), e.value.clone()),
                 outs: outs.clone(),
@@ -80,7 +92,17 @@ fn exec(ctx: &Ctx, t: &TransformInfo, e: &Snap, tx: &Sender<Msg>) -> Vec<Out> {
             outs
         }
         Err(er) => {
-            let _ = tx.send(Msg::Log(format!("ERR {} on '{}': {}", t.name, e.value, er)));
+            let msg = if crate::i18n::is_zh() {
+                format!(
+                    "失败  {}（'{}'）：{}",
+                    crate::i18n::tf_name(&t.id, &t.name),
+                    e.value,
+                    er
+                )
+            } else {
+                format!("ERR {} on '{}': {}", t.name, e.value, er)
+            };
+            let _ = tx.send(Msg::Log(msg));
             vec![]
         }
     }
@@ -169,11 +191,19 @@ impl Jobs {
                 .collect();
             let mut known = start;
             let mut done: HashSet<(String, String, String)> = HashSet::new();
-            let _ = tx.send(Msg::Log(format!(
-                "> Machine '{}' started on {} entities",
-                m.name,
-                known.len()
-            )));
+            let _ = tx.send(Msg::Log(if crate::i18n::is_zh() {
+                format!(
+                    "> 任务链「{}」已启动（起始实体 {} 个）",
+                    crate::i18n::machine_name(&m.name),
+                    known.len()
+                )
+            } else {
+                format!(
+                    "> Machine '{}' started on {} entities",
+                    m.name,
+                    known.len()
+                )
+            }));
             for (si, step) in m.steps.iter().enumerate() {
                 if cancel.load(Ordering::SeqCst) {
                     break;
@@ -193,12 +223,21 @@ impl Jobs {
                     }
                 }
                 tasks.truncate(500);
-                let _ = tx.send(Msg::Log(format!(
-                    "  step {}/{}: {} transform runs",
-                    si + 1,
-                    m.steps.len(),
-                    tasks.len()
-                )));
+                let _ = tx.send(Msg::Log(if crate::i18n::is_zh() {
+                    format!(
+                        "  步骤 {}/{}：执行 {} 个转换任务",
+                        si + 1,
+                        m.steps.len(),
+                        tasks.len()
+                    )
+                } else {
+                    format!(
+                        "  step {}/{}: {} transform runs",
+                        si + 1,
+                        m.steps.len(),
+                        tasks.len()
+                    )
+                }));
                 let results: Vec<Vec<Out>> = std::thread::scope(|sc| {
                     let hs: Vec<_> = tasks
                         .iter()
@@ -234,11 +273,19 @@ impl Jobs {
                     }
                 }
             }
-            let _ = tx.send(Msg::Log(format!(
-                "Done: Machine '{}' finished ({} entities known)",
-                m.name,
-                known.len()
-            )));
+            let _ = tx.send(Msg::Log(if crate::i18n::is_zh() {
+                format!(
+                    "完成：任务链「{}」已结束（共发现 {} 个实体）",
+                    crate::i18n::machine_name(&m.name),
+                    known.len()
+                )
+            } else {
+                format!(
+                    "Done: Machine '{}' finished ({} entities known)",
+                    m.name,
+                    known.len()
+                )
+            }));
             let _ = tx.send(Msg::Done(id));
             ui.request_repaint();
         });

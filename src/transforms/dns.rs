@@ -255,24 +255,58 @@ pub fn common(ctx: &Ctx, e: &Snap) -> R {
 pub fn crtsh(ctx: &Ctx, e: &Snap) -> R {
     let d = host_of(&e.etype, &e.value);
     let url = format!("https://crt.sh/?q={}&output=json", enc(&format!("%.{}", d)));
-    let v = ctx.json(&url, &[])?;
     let suffix = format!(".{}", d);
     let mut seen = HashSet::new();
     let mut out = vec![];
-    for c in v.as_array().cloned().unwrap_or_default() {
-        let issuer = c["issuer_name"].as_str().unwrap_or("").to_string();
-        for n in c["name_value"].as_str().unwrap_or("").lines() {
-            let n = n.trim().trim_start_matches("*.").to_lowercase();
-            if (n.ends_with(&suffix) || n == d)
-                && n != d
-                && !n.contains('@')
-                && seen.insert(n.clone())
-            {
-                out.push(Out::new("DNSName", n, "Certificate").p("cert_issuer", issuer.clone()));
+    match ctx.json(&url, &[]) {
+        Ok(v) => {
+            for c in v.as_array().cloned().unwrap_or_default() {
+                let issuer = c["issuer_name"].as_str().unwrap_or("").to_string();
+                for n in c["name_value"].as_str().unwrap_or("").lines() {
+                    let n = n.trim().trim_start_matches("*.").to_lowercase();
+                    if (n.ends_with(&suffix) || n == d)
+                        && n != d
+                        && !n.contains('@')
+                        && seen.insert(n.clone())
+                    {
+                        out.push(
+                            Out::new("DNSName", n, "Certificate")
+                                .p("cert_issuer", issuer.clone()),
+                        );
+                    }
+                }
             }
+            Ok(out)
+        }
+        Err(crt_err) => {
+            // crt.sh frequently returns 502/504 on large domains; fall back to CertSpotter.
+            let cs_url = format!(
+                "https://api.certspotter.com/v1/issuances?domain={}&include_subdomains=true&expand=dns_names",
+                enc(&d)
+            );
+            let v = ctx
+                .json(&cs_url, &[])
+                .map_err(|cs_err| format!("crt.sh failed ({}); certspotter fallback failed ({})", crt_err, cs_err))?;
+            for c in v.as_array().cloned().unwrap_or_default() {
+                for n in c["dns_names"].as_array().cloned().unwrap_or_default() {
+                    let n = n
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .trim_start_matches("*.")
+                        .to_lowercase();
+                    if (n.ends_with(&suffix) || n == d)
+                        && n != d
+                        && !n.contains('@')
+                        && seen.insert(n.clone())
+                    {
+                        out.push(Out::new("DNSName", n, "Certificate (CertSpotter)"));
+                    }
+                }
+            }
+            Ok(out)
         }
     }
-    Ok(out)
 }
 
 pub fn to_domain(_ctx: &Ctx, e: &Snap) -> R {
